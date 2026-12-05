@@ -8,7 +8,7 @@ A yacht registry that records the history of one token per yacht.
 docker compose up -d
 ```
 
-Open <http://localhost:8000>. The service binds to loopback only. It has no authentication, so do not expose it to the public internet; configure authentication before enabling a public tunnel.
+Open <http://localhost:8000> and authenticate with the `username:password` stored in `/home/to/ahoy-secrets/basic-auth.txt`. The service binds to loopback only and requires HTTP Basic authentication on every route. The credentials file is mounted read-only at `/secrets/basic-auth.txt`; startup fails if it is missing or invalid. Never commit or print the credentials.
 
 ## API
 

@@ -13,8 +13,11 @@ class YachtApiTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.data_dir = Path(self.temp_dir.name)
-        self.client_context = TestClient(create_app(data_dir=self.data_dir))
+        self.auth_file = self.data_dir / "basic-auth.txt"
+        self.auth_file.write_text("test:random:test-password\n", encoding="utf-8")
+        self.client_context = TestClient(create_app(data_dir=self.data_dir, auth_file=self.auth_file))
         self.client = self.client_context.__enter__()
+        self.client.auth = ("test", "random:test-password")
 
     def tearDown(self):
         self.client_context.__exit__(None, None, None)
@@ -86,6 +89,41 @@ class YachtApiTests(unittest.TestCase):
         self.assertIn("yacht-form", response.text)
         self.assertIn("document-form", response.text)
         self.assertIn("loadHistory", response.text)
+
+
+class BasicAuthTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.data_dir = Path(self.temp_dir.name) / "data"
+        self.secret_path = Path(self.temp_dir.name) / "basic-auth.txt"
+        self.secret_path.write_text("captain:correct-horse-battery-staple\n", encoding="utf-8")
+        self.client_context = TestClient(create_app(data_dir=self.data_dir, auth_file=self.secret_path))
+        self.client = self.client_context.__enter__()
+
+    def tearDown(self):
+        self.client_context.__exit__(None, None, None)
+        self.temp_dir.cleanup()
+
+    def test_all_routes_require_basic_auth(self):
+        for method, path in (("get", "/"), ("get", "/yachts/missing"), ("post", "/yachts")):
+            with self.subTest(method=method, path=path):
+                response = getattr(self.client, method)(path, auth=None)
+                self.assertEqual(response.status_code, 401)
+                self.assertTrue(response.headers.get("www-authenticate", "").startswith("Basic"))
+
+    def test_valid_credentials_allow_access(self):
+        response = self.client.get("/", auth=("captain", "correct-horse-battery-staple"))
+        self.assertEqual(response.status_code, 200)
+
+    def test_invalid_credentials_are_rejected(self):
+        response = self.client.get("/", auth=("captain", "wrong"))
+        self.assertEqual(response.status_code, 401)
+
+    def test_missing_credentials_file_fails_app_startup(self):
+        self.secret_path.unlink()
+        with self.assertRaises(RuntimeError):
+            with TestClient(create_app(data_dir=self.data_dir, auth_file=self.secret_path)):
+                pass
 
 
 if __name__ == "__main__":

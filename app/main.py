@@ -1,13 +1,15 @@
 import hashlib
+import hmac
 import logging
 import os
 import sqlite3
 import uuid
+from base64 import b64decode
 from contextlib import asynccontextmanager, closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, field_validator
 
@@ -16,6 +18,7 @@ from chain import record_hash
 logger = logging.getLogger(__name__)
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 DEFAULT_DATA_DIR = Path(os.environ.get("AHOY_DATA_DIR", "/data"))
+DEFAULT_AUTH_FILE = Path(os.environ.get("AHOY_BASIC_AUTH_FILE", "/secrets/basic-auth.txt"))
 
 
 class YachtCreate(BaseModel):
@@ -74,17 +77,54 @@ def now_utc() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def create_app(data_dir: Path = DEFAULT_DATA_DIR) -> FastAPI:
+def load_basic_auth(auth_file: Path) -> tuple[str, str]:
+    try:
+        credentials = auth_file.read_text(encoding="utf-8").rstrip("\r\n")
+    except OSError as exc:
+        raise RuntimeError(f"Required Basic Auth credentials file is unavailable: {auth_file}") from exc
+    if ":" not in credentials:
+        raise RuntimeError("Basic Auth credentials file must contain username:password on one line")
+    username, password = credentials.split(":", 1)
+    if not username or not password or "\n" in credentials or "\r" in credentials:
+        raise RuntimeError("Basic Auth credentials file contains invalid credentials")
+    return username, password
+
+
+def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH_FILE) -> FastAPI:
     data_dir = Path(data_dir)
+    auth_file = Path(auth_file)
     db_path = data_dir / "app.db"
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        app.state.basic_auth = load_basic_auth(auth_file)
         initialize_storage(data_dir)
         yield
 
     app = FastAPI(title="Ahoy Marina", lifespan=lifespan)
     app.state.data_dir = data_dir
+
+    @app.middleware("http")
+    async def require_basic_auth(request: Request, call_next):
+        username, password = getattr(app.state, "basic_auth", (None, None))
+        authorization = request.headers.get("authorization", "")
+        try:
+            scheme, encoded = authorization.split(" ", 1)
+            supplied = b64decode(encoded, validate=True).decode("utf-8")
+            supplied_username, supplied_password = supplied.split(":", 1)
+        except (ValueError, UnicodeDecodeError):
+            supplied_username, supplied_password = "", ""
+            scheme = ""
+        if (
+            scheme.lower() != "basic"
+            or not hmac.compare_digest(supplied_username, username or "")
+            or not hmac.compare_digest(supplied_password, password or "")
+        ):
+            return HTMLResponse(
+                "Authentication required", status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="Ahoy Marina"'},
+            )
+        return await call_next(request)
 
     @app.get("/", response_class=HTMLResponse)
     def homepage() -> str:
