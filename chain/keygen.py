@@ -1,6 +1,6 @@
-"""Create a devnet wallet file. Prints only the public key.
+"""서비스 지갑 파일을 새로 만듭니다. 화면에는 공개키(지갑 주소)만 출력합니다.
 
-Usage: python -m chain.keygen /path/to/solana-devnet.json
+사용법 (서버에서 1번만): python -m chain.keygen /path/to/solana-devnet.json
 """
 
 import json
@@ -11,6 +11,7 @@ from solders.keypair import Keypair
 
 
 def main(argv: list[str]) -> int:
+    """새 Keypair 를 만들어 파일에 저장(본인만 읽기 0600, 기존 파일 덮어쓰기 금지)하고 주소를 출력."""
     if len(argv) != 2:
         print("usage: python -m chain.keygen PATH", file=sys.stderr)
         return 2
