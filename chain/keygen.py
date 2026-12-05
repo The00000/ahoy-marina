@@ -11,7 +11,19 @@ from solders.keypair import Keypair
 
 
 def main(argv: list[str]) -> int:
-    """새 Keypair 를 만들어 파일에 저장(본인만 읽기 0600, 기존 파일 덮어쓰기 금지)하고 주소를 출력."""
+    """새 지갑 키를 만들어 파일에 저장하고 공개키(지갑 주소)를 출력합니다.
+
+    파일은 본인만 읽을 수 있게(0600) 만들며, 기존 파일은 절대 덮어쓰지 않습니다.
+
+    Args:
+        argv: ``sys.argv`` 형식의 목록. ``argv[1]`` 이 저장할 파일 경로입니다.
+
+    Returns:
+        종료 코드. 성공 0, 인자 개수가 틀리면 2.
+
+    Raises:
+        FileExistsError: 해당 경로에 파일이 이미 있는 경우.
+    """
     if len(argv) != 2:
         print("usage: python -m chain.keygen PATH", file=sys.stderr)
         return 2

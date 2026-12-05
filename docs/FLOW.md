@@ -38,7 +38,7 @@
    ▼
 register_yacht()                         app/main.py
    ├─ ① yacht_id = uuid4 (랜덤 32자)
-   ├─ ② INSERT yachts (DB)
+   ├─ ② storage.insert_yacht()           app/storage.py   INSERT yachts (DB)
    ├─ ③ create_yacht_token(yacht_id)     chain/__init__.py
    │       ├─ 지갑 파일 없음? → None (끝)
    │       └─ mint_yacht_token(yacht_id) chain/solana_token.py
@@ -56,7 +56,7 @@ register_yacht()                         app/main.py
    │             │     │ ⑥ memo "ahoy:v1:yacht:<yacht_id>"      │
    │             │     └────────────────────────────────────────┘
    │             └─ send_transaction()   → (mint 주소, 서명)
-   ├─ ④ 성공 시 UPDATE yachts.mint_address
+   ├─ ④ 성공 시 storage.set_mint_address()  app/storage.py
    ▼
 응답 {id, ..., mint_address}   (실패하면 mint_address = null, 등록은 성공)
 ```
@@ -71,7 +71,8 @@ upload_document()                        app/main.py
    ├─ ① 종류(등록증/정비/보험)·요트 존재 확인
    ├─ ② 파일 읽기 (10MiB 넘으면 413)
    ├─ ③ digest = SHA-256(파일)  → 64자 지문
-   ├─ ④ uploads/<문서ID>.upload 저장 + INSERT documents
+   ├─ ④ storage.save_document()          app/storage.py
+   │       uploads/<문서ID>.upload 저장 + INSERT documents (실패하면 파일 삭제)
    ├─ ⑤ record_hash(yacht_id, digest)    chain/__init__.py
    │       ├─ 지갑 파일 없음? → None
    │       └─ send_memo(yacht_id, digest) chain/solana_memo.py
@@ -87,6 +88,7 @@ upload_document()                        app/main.py
 
 ```
 GET /yachts/{yacht_id} → yacht_history()   app/main.py
+   → storage.find_yacht_history()          app/storage.py
    → {요트 정보, mint_address, documents:[{kind, sha256, created_at}]}
    → 화면(app/index.html loadHistory)이 토큰 주소를 Explorer 링크로 표시
 ```
@@ -104,7 +106,9 @@ A == B → 그때 그 파일 그대로 ✅      A != B → 바뀐 파일 ❌
 
 | 파일 | 역할 | 주요 함수 |
 |---|---|---|
-| `app/main.py` | 웹 서버, DB, API | `create_app`, `register_yacht`, `upload_document`, `yacht_history`, `initialize_storage` |
+| `app/main.py` | HTTP API (검사, 상태 코드, 처리 순서) | `create_app`, `register_yacht`, `upload_document`, `yacht_history` |
+| `app/storage.py` | SQLite DB, 업로드 파일 | `initialize_storage`, `insert_yacht`, `save_document`, `find_yacht_history` |
+| `app/auth.py` | HTTP Basic 인증 | `load_basic_auth`, `is_authorized` |
 | `app/index.html` | 웹 화면 | `loadHistory` |
 | `chain/__init__.py` | app ↔ chain 입구 | `create_yacht_token`, `record_hash` |
 | `chain/solana_token.py` | 요트 토큰 발행 | `mint_yacht_token`, `build_yacht_token_transaction` |

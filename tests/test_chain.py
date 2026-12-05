@@ -1,3 +1,9 @@
+"""chain 패키지 테스트.
+
+실제 Solana 네트워크 대신 가짜 노드(``FakeNode``)를 써서, 어떤 트랜잭션이
+만들어져 전송되는지와 실패 시 동작을 검사합니다.
+"""
+
 import base64
 import json
 import os
@@ -19,10 +25,25 @@ REAL_RPC = solana_memo.SolanaRpc
 
 
 class FakeNode:
+    """JSON-RPC 요청에 응답하는 가짜 Solana 노드입니다.
+
+    Attributes:
+        sent: ``sendTransaction`` 으로 받은 base64 트랜잭션 목록.
+    """
+
     def __init__(self):
+        """전송 기록이 비어 있는 노드를 만듭니다."""
         self.sent = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
+        """``httpx.MockTransport`` 용 요청 처리기입니다.
+
+        Args:
+            request: ``SolanaRpc`` 가 보낸 JSON-RPC 요청.
+
+        Returns:
+            발행·전송에 필요한 3개 메서드에는 ``result``, 그 외에는 ``error`` 응답.
+        """
         body = json.loads(request.content)
         method = body["method"]
         if method == "getMinimumBalanceForRentExemption":
@@ -38,12 +59,22 @@ class FakeNode:
         return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": result})
 
     def rpc(self):
+        """이 가짜 노드에 연결된 ``SolanaRpc`` 를 만듭니다.
+
+        ``SolanaRpc`` 를 patch 한 상태에서도 쓸 수 있게 원본 클래스(``REAL_RPC``)를 사용합니다.
+
+        Returns:
+            네트워크를 타지 않는 RPC 클라이언트.
+        """
         client = httpx.Client(transport=httpx.MockTransport(self.handler))
         return REAL_RPC("https://api.devnet.solana.com", client)
 
 
 class SolanaMemoTests(unittest.TestCase):
+    """Memo 전송과 RPC 안전장치 테스트."""
+
     def test_send_memo_signs_memo_transaction(self):
+        """지갑이 서명한 Memo 트랜잭션에 ``ahoy:v1:<요트ID>:<해시>`` 가 담겨 전송됩니다."""
         node = FakeNode()
         payer = Keypair()
         digest = "ab" * 32
@@ -60,31 +91,39 @@ class SolanaMemoTests(unittest.TestCase):
         self.assertEqual(bytes(instruction.data).decode(), f"ahoy:v1:yacht-1:{digest}")
 
     def test_rejects_non_devnet_rpc(self):
+        """메인넷 주소를 설정하면 ``ChainError`` 로 거절합니다."""
         with patch.dict(os.environ, {"AHOY_SOLANA_RPC_URL": "https://api.mainnet-beta.solana.com"}):
             with self.assertRaises(solana_memo.ChainError):
                 solana_memo.rpc_url()
 
     def test_rpc_error_raises(self):
+        """노드가 ``error`` 를 돌려주면 ``ChainError`` 가 납니다."""
         rpc = FakeNode().rpc()
         with self.assertRaises(solana_memo.ChainError):
             rpc.call("getBalance", [])
 
 
 class RecordHashTests(unittest.TestCase):
+    """``chain.record_hash`` 테스트. 지갑 경로는 임시 폴더로 바꿔 둡니다."""
+
     def setUp(self):
+        """임시 폴더를 만들고 지갑 경로 환경변수를 그쪽으로 돌립니다."""
         self.temp_dir = tempfile.TemporaryDirectory()
         self.key_path = Path(self.temp_dir.name) / "solana-devnet.json"
         self.env = patch.dict(os.environ, {"AHOY_SOLANA_KEYPAIR": str(self.key_path)})
         self.env.start()
 
     def tearDown(self):
+        """환경변수를 되돌리고 임시 폴더를 지웁니다."""
         self.env.stop()
         self.temp_dir.cleanup()
 
     def test_without_wallet_returns_none(self):
+        """지갑 파일이 없으면 아무것도 보내지 않고 ``None`` 입니다."""
         self.assertIsNone(chain.record_hash("yacht-1", "ab" * 32))
 
     def test_with_wallet_returns_signature_and_never_logs_secret(self):
+        """성공하면 서명을 돌려주고, 로그에는 비밀키가 남지 않습니다."""
         payer = Keypair()
         secret = list(bytes(payer))
         self.key_path.write_text(json.dumps(secret))
@@ -98,13 +137,17 @@ class RecordHashTests(unittest.TestCase):
         self.assertNotIn(str(payer), joined)
 
     def test_chain_failure_returns_none(self):
+        """네트워크 오류가 나도 예외 없이 ``None`` 입니다."""
         self.key_path.write_text(json.dumps(list(bytes(Keypair()))))
         with patch.object(solana_memo, "send_memo", side_effect=httpx.ConnectError("down")):
             self.assertIsNone(chain.record_hash("yacht-1", "ab" * 32))
 
 
 class YachtTokenTests(unittest.TestCase):
+    """요트 토큰 발행 트랜잭션의 구성 테스트."""
+
     def test_mint_transaction_creates_fixed_supply_token(self):
+        """명령 6개가 순서대로 담기고, 소수점 0 · 공급량 1 · 발행 권한 삭제가 보장됩니다."""
         node = FakeNode()
         payer = Keypair()
 
@@ -133,20 +176,26 @@ class YachtTokenTests(unittest.TestCase):
 
 
 class CreateYachtTokenTests(unittest.TestCase):
+    """``chain.create_yacht_token`` 테스트. 지갑 경로는 임시 폴더로 바꿔 둡니다."""
+
     def setUp(self):
+        """임시 폴더를 만들고 지갑 경로 환경변수를 그쪽으로 돌립니다."""
         self.temp_dir = tempfile.TemporaryDirectory()
         self.key_path = Path(self.temp_dir.name) / "solana-devnet.json"
         self.env = patch.dict(os.environ, {"AHOY_SOLANA_KEYPAIR": str(self.key_path)})
         self.env.start()
 
     def tearDown(self):
+        """환경변수를 되돌리고 임시 폴더를 지웁니다."""
         self.env.stop()
         self.temp_dir.cleanup()
 
     def test_without_wallet_returns_none(self):
+        """지갑 파일이 없으면 발행하지 않고 ``None`` 입니다."""
         self.assertIsNone(chain.create_yacht_token("yacht-1"))
 
     def test_with_wallet_returns_mint_address(self):
+        """지갑이 있으면 트랜잭션 1건을 보내고 mint 주소를 돌려줍니다."""
         self.key_path.write_text(json.dumps(list(bytes(Keypair()))))
         node = FakeNode()
         with patch.object(solana_memo, "SolanaRpc", lambda url: node.rpc()):
@@ -155,6 +204,7 @@ class CreateYachtTokenTests(unittest.TestCase):
         self.assertTrue(mint)
 
     def test_chain_failure_returns_none(self):
+        """발행 중 네트워크 오류가 나도 예외 없이 ``None`` 입니다."""
         self.key_path.write_text(json.dumps(list(bytes(Keypair()))))
         with patch.object(solana_token, "mint_yacht_token", side_effect=httpx.ConnectError("down")):
             self.assertIsNone(chain.create_yacht_token("yacht-1"))

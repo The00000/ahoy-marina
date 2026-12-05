@@ -14,7 +14,21 @@ LAMPORTS_PER_SOL = 1_000_000_000
 
 
 def main(argv: list[str]) -> int:
-    """지갑 확인 → (선택) 무료 SOL 받기 → 잔액 확인 → Memo 기록 → 토큰 발행, 결과를 출력."""
+    """devnet 연결을 처음부터 끝까지 점검하고 결과를 출력합니다.
+
+    순서: 지갑 확인 → (선택) 무료 SOL 받기 → 잔액 확인 → Memo 기록 → 토큰 발행
+
+    Args:
+        argv: ``sys.argv`` 형식의 목록. ``--airdrop`` 이 있으면 1 SOL 을 먼저 요청합니다
+            (요청에 실패해도 안내만 하고 계속 진행합니다).
+
+    Returns:
+        종료 코드. 모두 확정되면 0, 잔액이 없거나 확정을 확인하지 못하면 1.
+
+    Raises:
+        OSError: 지갑 파일을 읽을 수 없는 경우.
+        solana_memo.ChainError: 노드가 거절했거나 트랜잭션이 실패한 경우.
+    """
     payer = solana_memo.load_keypair(solana_memo.keypair_path())
     rpc = solana_memo.SolanaRpc(solana_memo.rpc_url())
     print(f"wallet: {payer.pubkey()}")

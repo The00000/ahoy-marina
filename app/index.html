@@ -59,9 +59,19 @@
     //   서류 업로드 폼 → POST /yachts/{id}/documents  (upload_document)
     //   조회 버튼      → GET  /yachts/{id}            (yacht_history) → loadHistory()
     const statusBox = document.getElementById("status");
+    /**
+     * 오류 메시지를 상단 상태 영역에 보여줍니다.
+     *
+     * @param {Error|*} error - Error 객체 또는 문자열로 바꿀 수 있는 값
+     */
     const showError = (error) => { statusBox.textContent = error.message || String(error); };
 
-    // 요트 등록: 폼 값을 JSON 으로 보내고, 받은 요트 ID 를 아래 두 칸에 자동으로 채움
+    /**
+     * 요트 등록 폼 제출 처리.
+     * 폼 값을 JSON 으로 보내고, 받은 요트 ID 를 아래 두 칸에 자동으로 채운 뒤 이력을 불러옵니다.
+     *
+     * @param {SubmitEvent} event - 폼 제출 이벤트 (페이지 새로고침은 막습니다)
+     */
     document.getElementById("yacht-form").addEventListener("submit", async (event) => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
@@ -81,7 +91,12 @@
       } catch (error) { showError(error); }
     });
 
-    // 서류 업로드: 종류 + 파일을 multipart 로 보내고, 서버가 계산한 SHA-256 을 표시
+    /**
+     * 서류 업로드 폼 제출 처리.
+     * 종류 + 파일을 multipart 로 보내고, 서버가 계산한 SHA-256 을 표시한 뒤 이력을 불러옵니다.
+     *
+     * @param {SubmitEvent} event - 폼 제출 이벤트 (페이지 새로고침은 막습니다)
+     */
     document.getElementById("document-form").addEventListener("submit", async (event) => {
       event.preventDefault();
       const form = event.currentTarget;
@@ -101,8 +116,13 @@
       } catch (error) { showError(error); }
     });
 
-    // 이력 조회: 요트 정보, 토큰 주소(익스플로러 링크), 서류 목록을 그림.
-    // textContent 만 써서 사용자가 넣은 글자가 HTML 로 실행되지 않게 함(XSS 방지).
+    /**
+     * 이력 조회: 요트 정보, 토큰 주소(익스플로러 링크), 서류 목록을 화면에 그립니다.
+     * 요트 ID 칸이 비어 있으면 아무것도 하지 않습니다.
+     * textContent 만 써서 사용자가 넣은 글자가 HTML 로 실행되지 않게 합니다(XSS 방지).
+     *
+     * @returns {Promise<void>} 실패해도 reject 하지 않고 showError 로 표시합니다.
+     */
     async function loadHistory() {
       const yachtId = document.getElementById("history-yacht-id").value.trim();
       if (!yachtId) return;

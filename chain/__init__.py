@@ -17,10 +17,17 @@ logger = logging.getLogger(__name__)
 def record_hash(yacht_id: str, hash: str) -> str | None:
     """서류 해시를 Solana devnet 에 Memo 로 기록합니다.
 
-    입력: yacht_id(요트 ID), hash(서류 SHA-256, 16진수 64자)
-    출력: 트랜잭션 서명(성공) 또는 None(지갑 없음/실패)
-    호출하는 곳: app/main.py upload_document
-    부르는 함수: solana_memo.send_memo
+    ``app/main.py`` 의 ``upload_document`` 가 호출하고, 실제 전송은
+    ``solana_memo.send_memo`` 가 합니다. 업로드가 체인 때문에 깨지면 안 되므로
+    블록체인 오류는 로그만 남기고 삼킵니다.
+
+    Args:
+        yacht_id: 요트 ID.
+        hash: 서류 파일의 SHA-256 (16진수 64자).
+
+    Returns:
+        성공하면 트랜잭션 서명, 지갑이 없거나 전송에 실패하면 ``None``.
+        서명을 받았다는 것은 전송됐다는 뜻이며, 확정(confirmed)까지는 확인하지 않습니다.
     """
     # 함수 안에서 import: 지갑이 없는 환경(테스트 등)에서도 app 이 가볍게 뜨도록
     from chain import solana_memo
@@ -40,10 +47,16 @@ def record_hash(yacht_id: str, hash: str) -> str | None:
 def create_yacht_token(yacht_id: str) -> str | None:
     """요트 1척에 토큰 1개(공급량 1)를 발행하고, 그 토큰의 mint 주소를 돌려줍니다.
 
-    입력: yacht_id(요트 ID)
-    출력: mint 주소(성공, 이 요트 토큰의 고유 주소) 또는 None(지갑 없음/실패)
-    호출하는 곳: app/main.py register_yacht
-    부르는 함수: solana_token.mint_yacht_token
+    ``app/main.py`` 의 ``register_yacht`` 가 호출하고, 실제 발행은
+    ``solana_token.mint_yacht_token`` 이 합니다. 등록이 체인 때문에 깨지면 안 되므로
+    블록체인 오류는 로그만 남기고 삼킵니다.
+
+    Args:
+        yacht_id: 요트 ID.
+
+    Returns:
+        성공하면 mint 주소(이 요트 토큰의 고유 주소), 지갑이 없거나 전송에
+        실패하면 ``None``. 트랜잭션 확정(confirmed)까지는 확인하지 않습니다.
     """
     from chain import solana_memo, solana_token
 
