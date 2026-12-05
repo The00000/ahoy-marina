@@ -54,9 +54,14 @@
   </section>
 
   <script>
+    // 화면 동작 3가지. 모두 fetch 로 app/main.py 의 API 를 부릅니다.
+    //   요트 등록 폼   → POST /yachts                 (register_yacht)
+    //   서류 업로드 폼 → POST /yachts/{id}/documents  (upload_document)
+    //   조회 버튼      → GET  /yachts/{id}            (yacht_history) → loadHistory()
     const statusBox = document.getElementById("status");
     const showError = (error) => { statusBox.textContent = error.message || String(error); };
 
+    // 요트 등록: 폼 값을 JSON 으로 보내고, 받은 요트 ID 를 아래 두 칸에 자동으로 채움
     document.getElementById("yacht-form").addEventListener("submit", async (event) => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
@@ -76,6 +81,7 @@
       } catch (error) { showError(error); }
     });
 
+    // 서류 업로드: 종류 + 파일을 multipart 로 보내고, 서버가 계산한 SHA-256 을 표시
     document.getElementById("document-form").addEventListener("submit", async (event) => {
       event.preventDefault();
       const form = event.currentTarget;
@@ -95,6 +101,8 @@
       } catch (error) { showError(error); }
     });
 
+    // 이력 조회: 요트 정보, 토큰 주소(익스플로러 링크), 서류 목록을 그림.
+    // textContent 만 써서 사용자가 넣은 글자가 HTML 로 실행되지 않게 함(XSS 방지).
     async function loadHistory() {
       const yachtId = document.getElementById("history-yacht-id").value.trim();
       if (!yachtId) return;
