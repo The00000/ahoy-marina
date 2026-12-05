@@ -2,6 +2,31 @@
 
 A yacht registry that records the history of one token per yacht.
 
+## How it works
+
+```mermaid
+flowchart TD
+    subgraph A["① 요트 등록 + 토큰 발행"]
+        A1["POST /yachts<br/>register_yacht()<br/>app/main.py"] --> A2["yachts 테이블에 저장<br/>(SQLite)"]
+        A2 --> A3["create_yacht_token(yacht_id)<br/>chain/__init__.py"]
+        A3 --> A4["mint_yacht_token()<br/>chain/solana_token.py<br/>토큰 1개 발행 · 추가 발행 금지"]
+        A4 --> A5["mint 주소를 DB에 저장"]
+    end
+    subgraph B["② 서류 업로드 + 해시 기록"]
+        B1["POST /yachts/{id}/documents<br/>upload_document()<br/>app/main.py"] --> B2["SHA-256 해시 계산"]
+        B2 --> B3["파일 저장 + documents 테이블"]
+        B3 --> B4["record_hash(yacht_id, hash)<br/>chain/__init__.py"]
+        B4 --> B5["send_memo()<br/>chain/solana_memo.py<br/>Memo: ahoy:v1:yacht_id:hash"]
+    end
+    A5 --> B1
+    A4 -. 트랜잭션 .-> SOL{{"Solana devnet"}}
+    B5 -. 트랜잭션 .-> SOL
+    KEY["/secrets/solana-devnet.json<br/>지갑 키 (읽기 전용)"] -. 서명 .-> A4
+    KEY -. 서명 .-> B5
+```
+
+Step-by-step diagrams, a file map and a short Solana glossary (in Korean): [docs/FLOW.md](docs/FLOW.md).
+
 ## Run locally
 
 ```bash
@@ -50,5 +75,6 @@ python3 -m unittest discover -s tests -v
 
 - `app/` — FastAPI API and minimal browser UI
 - `chain/` — on-chain integration: mints one devnet token per yacht and records each document hash with the Memo program (see `chain/README.md`)
+- `docs/FLOW.md` — step-by-step flow diagrams, file map and Solana glossary (Korean)
 - `tests/` — API and UI tests (`python3 -m unittest discover -s tests -v`)
 - `Dockerfile`, `docker-compose.yml` — container build and local-only runtime

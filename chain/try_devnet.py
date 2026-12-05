@@ -1,4 +1,6 @@
-"""Record one test hash and mint one test yacht token on devnet.
+"""devnet 동작 확인용 스크립트: 테스트 해시 1건 기록 + 테스트 요트 토큰 1개 발행.
+
+웹 앱과 별개로, 서버에서 손으로 한 번 돌려 체인 연결이 되는지 확인할 때 씁니다.
 
 Usage: python -m chain.try_devnet [--airdrop]
 """
@@ -12,6 +14,7 @@ LAMPORTS_PER_SOL = 1_000_000_000
 
 
 def main(argv: list[str]) -> int:
+    """지갑 확인 → (선택) 무료 SOL 받기 → 잔액 확인 → Memo 기록 → 토큰 발행, 결과를 출력."""
     payer = solana_memo.load_keypair(solana_memo.keypair_path())
     rpc = solana_memo.SolanaRpc(solana_memo.rpc_url())
     print(f"wallet: {payer.pubkey()}")
