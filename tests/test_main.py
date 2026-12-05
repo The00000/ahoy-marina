@@ -1,6 +1,14 @@
+"""웹 API(``app/main.py``) 테스트.
+
+테스트마다 임시 데이터 폴더와 임시 로그인 파일로 앱을 새로 띄웁니다.
+"""
+
+import base64
 import hashlib
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,7 +18,10 @@ from app.main import MAX_UPLOAD_BYTES, create_app
 
 
 class YachtApiTests(unittest.TestCase):
+    """요트 등록, 서류 업로드, 이력 조회 API 테스트 (로그인된 클라이언트 사용)."""
+
     def setUp(self):
+        """임시 폴더에 앱을 띄우고 로그인 정보를 넣은 클라이언트를 준비합니다."""
         self.temp_dir = tempfile.TemporaryDirectory()
         self.data_dir = Path(self.temp_dir.name)
         self.auth_file = self.data_dir / "basic-auth.txt"
@@ -20,16 +31,31 @@ class YachtApiTests(unittest.TestCase):
         self.client.auth = ("test", "random:test-password")
 
     def tearDown(self):
+        """앱을 종료하고 임시 폴더를 지웁니다."""
         self.client_context.__exit__(None, None, None)
         self.temp_dir.cleanup()
 
     def register_yacht(self):
+        """샘플 요트를 등록하는 헬퍼입니다.
+
+        Returns:
+            ``POST /yachts`` 의 응답.
+        """
         return self.client.post(
             "/yachts",
             json={"name": "Sea Star", "vessel_number": "BC-204", "owner_name": "A. Owner"},
         )
 
     def upload(self, yacht_id, content=b"non-sensitive test document"):
+        """``등록증`` 서류를 업로드하는 헬퍼입니다.
+
+        Args:
+            yacht_id: 서류를 붙일 요트 ID.
+            content: 파일 내용.
+
+        Returns:
+            ``POST /yachts/{yacht_id}/documents`` 의 응답.
+        """
         return self.client.post(
             f"/yachts/{yacht_id}/documents",
             data={"kind": "등록증"},
@@ -37,6 +63,7 @@ class YachtApiTests(unittest.TestCase):
         )
 
     def test_registration_and_history_return_yacht(self):
+        """등록한 요트가 조회되고, 서류 목록은 비어 있습니다."""
         response = self.register_yacht()
         self.assertEqual(response.status_code, 201)
         yacht_id = response.json()["id"]
@@ -44,9 +71,10 @@ class YachtApiTests(unittest.TestCase):
         history = self.client.get(f"/yachts/{yacht_id}")
         self.assertEqual(history.status_code, 200)
         self.assertEqual(history.json()["name"], "Sea Star")
-        self.assertEqual(history.json()["documents"], [])
+        self.assertEqual(history.json(), {**response.json(), "documents": []})
 
     def test_registration_stores_yacht_token_mint(self):
+        """발행한 mint 주소가 응답과 DB 에 저장됩니다."""
         with patch("app.main.create_yacht_token", return_value="MintAddress111") as mint:
             response = self.register_yacht()
         self.assertEqual(response.status_code, 201)
@@ -57,6 +85,7 @@ class YachtApiTests(unittest.TestCase):
         self.assertEqual(history["mint_address"], "MintAddress111")
 
     def test_registration_works_when_token_mint_fails(self):
+        """토큰 발행이 실패해도 요트 등록은 성공합니다."""
         with patch("app.main.create_yacht_token", return_value=None):
             response = self.register_yacht()
         self.assertEqual(response.status_code, 201)
@@ -65,6 +94,7 @@ class YachtApiTests(unittest.TestCase):
         self.assertIsNone(history["mint_address"])
 
     def test_document_upload_records_sha256_and_timestamp(self):
+        """업로드하면 파일의 SHA-256 과 시각이 이력에 남습니다."""
         yacht_id = self.register_yacht().json()["id"]
         content = b"non-sensitive test document"
         response = self.upload(yacht_id, content)
@@ -77,7 +107,24 @@ class YachtApiTests(unittest.TestCase):
         self.assertEqual(document["sha256"], hashlib.sha256(content).hexdigest())
         self.assertTrue(document["created_at"])
 
+    def test_upload_stores_file_and_sends_hash_to_chain(self):
+        """저장한 파일 내용이 원본과 같고, 그 해시가 ``record_hash`` 로 넘어갑니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        content = b"non-sensitive test document"
+        with patch("app.main.record_hash") as record:
+            self.assertEqual(self.upload(yacht_id, content).status_code, 201)
+        record.assert_called_once_with(yacht_id, hashlib.sha256(content).hexdigest())
+        [stored] = (self.data_dir / "uploads").iterdir()
+        self.assertEqual(stored.read_bytes(), content)
+
+    def test_unknown_yacht_returns_404_and_saves_nothing(self):
+        """없는 요트는 조회·업로드 모두 404 이고, 파일이 저장되지 않습니다."""
+        self.assertEqual(self.client.get("/yachts/missing").status_code, 404)
+        self.assertEqual(self.upload("missing").status_code, 404)
+        self.assertEqual(list((self.data_dir / "uploads").iterdir()), [])
+
     def test_rejects_upload_larger_than_limit_without_saving_file_or_row(self):
+        """10 MiB 를 넘으면 413 이고, 파일도 DB 행도 남지 않습니다."""
         yacht_id = self.register_yacht().json()["id"]
         response = self.upload(yacht_id, b"x" * (MAX_UPLOAD_BYTES + 1))
         self.assertEqual(response.status_code, 413)
@@ -85,14 +132,21 @@ class YachtApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/yachts/{yacht_id}").json()["documents"], [])
 
     def test_removes_stored_upload_if_database_insert_fails(self):
+        """``documents`` 행 저장이 실패하면 ``uploads/`` 에 파일이 남지 않습니다."""
         yacht_id = self.register_yacht().json()["id"]
-        with patch("app.main.connect", side_effect=RuntimeError("simulated database failure")):
-            with self.assertRaises(RuntimeError):
-                self.upload(yacht_id)
+        # 요트 확인은 통과하고 INSERT 만 실패해야 파일 삭제 코드가 실행됩니다.
+        with closing(sqlite3.connect(self.data_dir / "app.db")) as connection:
+            connection.execute(
+                "CREATE TRIGGER fail_insert BEFORE INSERT ON documents "
+                "BEGIN SELECT RAISE(ABORT, 'simulated database failure'); END"
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.upload(yacht_id)
         self.assertEqual(list((self.data_dir / "uploads").iterdir()), [])
         self.assertEqual(self.client.get(f"/yachts/{yacht_id}").json()["documents"], [])
 
     def test_rejects_unsupported_document_kind(self):
+        """지원하지 않는 서류 종류는 422 입니다."""
         yacht_id = self.register_yacht().json()["id"]
         response = self.client.post(
             f"/yachts/{yacht_id}/documents",
@@ -102,6 +156,7 @@ class YachtApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
 
     def test_homepage_contains_registration_and_history_ui(self):
+        """첫 화면에 등록·업로드 폼과 이력 조회 코드가 있습니다."""
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertIn("yacht-form", response.text)
@@ -110,7 +165,10 @@ class YachtApiTests(unittest.TestCase):
 
 
 class BasicAuthTests(unittest.TestCase):
+    """HTTP Basic 로그인 테스트."""
+
     def setUp(self):
+        """로그인 파일을 만들고, 기본 인증 정보가 없는 클라이언트를 준비합니다."""
         self.temp_dir = tempfile.TemporaryDirectory()
         self.data_dir = Path(self.temp_dir.name) / "data"
         self.secret_path = Path(self.temp_dir.name) / "basic-auth.txt"
@@ -119,10 +177,12 @@ class BasicAuthTests(unittest.TestCase):
         self.client = self.client_context.__enter__()
 
     def tearDown(self):
+        """앱을 종료하고 임시 폴더를 지웁니다."""
         self.client_context.__exit__(None, None, None)
         self.temp_dir.cleanup()
 
     def test_all_routes_require_basic_auth(self):
+        """로그인 없이 접근하면 401 과 ``WWW-Authenticate`` 헤더가 옵니다."""
         for method, path in (("get", "/"), ("get", "/yachts/missing"), ("post", "/yachts")):
             with self.subTest(method=method, path=path):
                 response = getattr(self.client, method)(path, auth=None)
@@ -130,14 +190,41 @@ class BasicAuthTests(unittest.TestCase):
                 self.assertTrue(response.headers.get("www-authenticate", "").startswith("Basic"))
 
     def test_valid_credentials_allow_access(self):
+        """맞는 아이디·비밀번호는 통과합니다."""
         response = self.client.get("/", auth=("captain", "correct-horse-battery-staple"))
         self.assertEqual(response.status_code, 200)
 
     def test_invalid_credentials_are_rejected(self):
+        """틀린 비밀번호는 401 입니다."""
         response = self.client.get("/", auth=("captain", "wrong"))
         self.assertEqual(response.status_code, 401)
 
+    def test_malformed_authorization_header_is_rejected(self):
+        """형식이 깨졌거나 Basic 이 아닌 ``Authorization`` 헤더는 401 입니다."""
+        valid = base64.b64encode(b"captain:correct-horse-battery-staple").decode()
+        no_colon = base64.b64encode(b"captain").decode()
+        for header in ("Basic", "Basic !!!", f"Basic {no_colon}", f"Bearer {valid}"):
+            with self.subTest(header=header):
+                response = self.client.get("/", headers={"Authorization": header})
+                self.assertEqual(response.status_code, 401)
+
+    def test_non_ascii_wrong_credentials_are_rejected(self):
+        """한글이 섞인 틀린 아이디·비밀번호는 500 이 아니라 401 입니다."""
+        for auth in (("선장", "correct-horse-battery-staple"), ("captain", "비밀번호")):
+            with self.subTest(auth=auth):
+                response = self.client.get("/", auth=auth)
+                self.assertEqual(response.status_code, 401)
+
+    def test_non_ascii_credentials_allow_access(self):
+        """로그인 파일에 한글 아이디·비밀번호를 설정해도 로그인할 수 있습니다."""
+        self.secret_path.write_text("선장:비밀번호-1234\n", encoding="utf-8")
+        # 로그인 파일은 서버 시작 때 읽으므로 앱을 새로 띄웁니다.
+        with TestClient(create_app(data_dir=self.data_dir, auth_file=self.secret_path)) as client:
+            self.assertEqual(client.get("/", auth=("선장", "비밀번호-1234")).status_code, 200)
+            self.assertEqual(client.get("/", auth=("선장", "비밀번호-9999")).status_code, 401)
+
     def test_missing_credentials_file_fails_app_startup(self):
+        """로그인 파일이 없으면 앱이 시작하지 않습니다."""
         self.secret_path.unlink()
         with self.assertRaises(RuntimeError):
             with TestClient(create_app(data_dir=self.data_dir, auth_file=self.secret_path)):
@@ -146,9 +233,11 @@ class BasicAuthTests(unittest.TestCase):
 
 
 class MigrationTests(unittest.TestCase):
+    """DB 스키마 마이그레이션 테스트."""
+
     def test_adds_mint_address_column_to_existing_database(self):
-        import sqlite3
-        from app.main import initialize_storage
+        """예전 DB 에 ``mint_address`` 컬럼이 추가되고 기존 행은 유지되며, 두 번 실행해도 안전합니다."""
+        from app.storage import initialize_storage
 
         with tempfile.TemporaryDirectory() as temp:
             data_dir = Path(temp)
