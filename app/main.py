@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, field_validator
 from chain import record_hash
 
 logger = logging.getLogger(__name__)
-MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 DEFAULT_DATA_DIR = Path(os.environ.get("AHOY_DATA_DIR", "/data"))
 
 
@@ -133,7 +133,7 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR) -> FastAPI:
 
         content = file.file.read(MAX_UPLOAD_BYTES + 1)
         if len(content) > MAX_UPLOAD_BYTES:
-            raise HTTPException(status_code=413, detail="파일 크기는 20MiB 이하여야 합니다.")
+            raise HTTPException(status_code=413, detail="파일 크기는 10MiB 이하여야 합니다.")
 
         digest = hashlib.sha256(content).hexdigest()
         created_at = now_utc()
