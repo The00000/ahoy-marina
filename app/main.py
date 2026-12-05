@@ -9,16 +9,17 @@
 블록체인 코드는 전부 chain/ 폴더에 있고, 이 파일은 chain 의 함수 두 개
 (create_yacht_token, record_hash)만 부릅니다. 그래서 나중에 chain/ 내부를
 Rust 등으로 바꿔도 이 파일은 고칠 필요가 없습니다.
+
+app/ 의 역할 분담:
+  - main.py     HTTP: 입력 검사, 상태 코드, 처리 순서
+  - storage.py  SQLite DB 와 업로드 파일
+  - auth.py     HTTP Basic 인증
 """
 
 import hashlib
-import hmac
-import logging
 import os
-import sqlite3
 import uuid
-from base64 import b64decode
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,10 +27,10 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, field_validator
 
+from app import auth, storage
 # app/ 이 아는 chain 함수는 이 두 개뿐 (chain/__init__.py)
 from chain import create_yacht_token, record_hash
 
-logger = logging.getLogger(__name__)
 # 업로드 파일 최대 크기: 10 MiB
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 # 데이터 폴더(DB + 업로드 파일). 서버에서는 /home/to/ahoy-data 가 컨테이너의 /data 로 연결됨
@@ -39,9 +40,16 @@ DEFAULT_AUTH_FILE = Path(os.environ.get("AHOY_BASIC_AUTH_FILE", "/secrets/basic-
 
 
 class YachtCreate(BaseModel):
-    """요트 등록 요청 본문(JSON)의 모양. FastAPI가 이 규칙으로 입력을 자동 검사합니다.
+    """요트 등록(``POST /yachts``) 요청 본문(JSON)의 스키마입니다.
 
-    예: {"name": "Sea Star", "vessel_number": "BC-204", "owner_name": "홍길동"}
+    FastAPI 가 이 규칙으로 입력을 자동 검사하고, 어긋나면 422 를 돌려줍니다.
+
+    예: ``{"name": "Sea Star", "vessel_number": "BC-204", "owner_name": "홍길동"}``
+
+    Attributes:
+        name: 요트 이름 (앞뒤 공백 포함 1~200자).
+        vessel_number: 선박번호 (앞뒤 공백 포함 1~100자).
+        owner_name: 소유주 이름 (앞뒤 공백 포함 1~200자).
     """
 
     name: str = Field(min_length=1, max_length=200)
@@ -51,109 +59,61 @@ class YachtCreate(BaseModel):
     @field_validator("name", "vessel_number", "owner_name")
     @classmethod
     def strip_text(cls, value: str) -> str:
-        """앞뒤 공백을 지우고, 공백만 있는 값은 거절합니다 (422 오류)."""
+        """앞뒤 공백을 지우고, 공백만 있는 값은 거절합니다.
+
+        길이 제한(min_length/max_length) 검사를 통과한 값에 대해 실행됩니다.
+
+        Args:
+            value: 길이 검사를 통과한 원본 문자열.
+
+        Returns:
+            앞뒤 공백을 제거한 문자열.
+
+        Raises:
+            ValueError: 공백을 지우니 빈 문자열인 경우 (API 응답은 422).
+        """
         value = value.strip()
         if not value:
             raise ValueError("값을 입력해 주세요.")
         return value
 
 
-def connect(db_path: Path) -> sqlite3.Connection:
-    """SQLite DB 연결을 엽니다.
-
-    입력: DB 파일 경로 / 출력: 연결 객체 (결과 행을 row["컬럼"] 처럼 읽을 수 있음)
-    외래키(ON DELETE CASCADE)가 동작하도록 foreign_keys 를 켭니다.
-    """
-    connection = sqlite3.connect(db_path)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON")
-    return connection
-
-
-def initialize_storage(data_dir: Path) -> None:
-    """서버 시작 시 1번 호출: 폴더와 DB 테이블을 준비합니다. (호출: create_app 의 lifespan)
-
-    - data_dir/uploads/ 폴더 생성 (본인만 읽기/쓰기, 0700)
-    - data_dir/app.db 생성 (0600)
-    - 테이블 2개:
-        yachts    : 요트 1척 = 1행. mint_address = 요트 토큰 주소(발행 실패 시 NULL)
-        documents : 서류 1건 = 1행. sha256 = 파일 해시, storage_name = 실제 저장 파일 이름
-    - 예전 DB에 mint_address 컬럼이 없으면 추가 (간단한 마이그레이션)
-    여러 번 호출해도 안전합니다 (IF NOT EXISTS).
-    """
-    data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    uploads_dir = data_dir / "uploads"
-    uploads_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    db_path = data_dir / "app.db"
-    db_path.touch(mode=0o600, exist_ok=True)
-    os.chmod(db_path, 0o600)
-    with closing(connect(db_path)) as connection:
-        connection.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS yachts (
-                id TEXT PRIMARY KEY,
-                name TEXT NOT NULL,
-                vessel_number TEXT NOT NULL,
-                owner_name TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                mint_address TEXT
-            );
-            CREATE TABLE IF NOT EXISTS documents (
-                id TEXT PRIMARY KEY,
-                yacht_id TEXT NOT NULL REFERENCES yachts(id) ON DELETE CASCADE,
-                kind TEXT NOT NULL CHECK (kind IN ('등록증', '정비', '보험')),
-                sha256 TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                storage_name TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_documents_yacht_created
-                ON documents(yacht_id, created_at);
-            """
-        )
-        columns = {row["name"] for row in connection.execute("PRAGMA table_info(yachts)")}
-        if "mint_address" not in columns:
-            connection.execute("ALTER TABLE yachts ADD COLUMN mint_address TEXT")
-            connection.commit()
-
-
 def now_utc() -> str:
-    """현재 시각을 UTC ISO 문자열로 돌려줍니다. 예: 2026-12-05T03:30:00+00:00"""
+    """현재 시각을 UTC ISO 8601 문자열로 돌려줍니다.
+
+    Returns:
+        초 단위까지의 문자열. 예: ``2026-12-05T03:30:00+00:00``
+    """
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def load_basic_auth(auth_file: Path) -> tuple[str, str]:
-    """로그인 정보 파일("아이디:비밀번호" 한 줄)을 읽어 (아이디, 비밀번호)를 돌려줍니다.
-
-    파일이 없거나 형식이 틀리면 서버가 아예 시작하지 않도록 오류를 냅니다.
-    (호출: create_app 의 lifespan)
-    """
-    try:
-        credentials = auth_file.read_text(encoding="utf-8").rstrip("\r\n")
-    except OSError as exc:
-        raise RuntimeError(f"Required Basic Auth credentials file is unavailable: {auth_file}") from exc
-    if ":" not in credentials:
-        raise RuntimeError("Basic Auth credentials file must contain username:password on one line")
-    username, password = credentials.split(":", 1)
-    if not username or not password or "\n" in credentials or "\r" in credentials:
-        raise RuntimeError("Basic Auth credentials file contains invalid credentials")
-    return username, password
-
-
 def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH_FILE) -> FastAPI:
-    """FastAPI 앱을 만들어 돌려줍니다. 아래의 모든 API 함수는 이 안에서 정의됩니다.
+    """FastAPI 앱을 만들어 돌려줍니다 (앱 팩토리).
 
-    입력: 데이터 폴더, 로그인 정보 파일 (테스트에서는 임시 폴더를 넣음)
-    출력: uvicorn 이 실행할 앱 객체
+    인증 미들웨어와 모든 API 함수는 이 안에서 정의됩니다. 경로를 인자로 받으므로
+    테스트에서는 임시 폴더를 넣어 서로 격리된 앱을 만들 수 있습니다.
+
+    Args:
+        data_dir: DB 와 업로드 파일을 둘 폴더.
+        auth_file: 로그인 정보 파일. 서버가 시작할 때(lifespan) 읽습니다.
+
+    Returns:
+        uvicorn 이 실행할 앱 객체.
     """
     data_dir = Path(data_dir)
     auth_file = Path(auth_file)
-    db_path = data_dir / "app.db"
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        # 서버가 켜질 때 1번: 로그인 정보 읽기 → 폴더/DB 준비. yield 뒤는 서버 종료 시점.
-        app.state.basic_auth = load_basic_auth(auth_file)
-        initialize_storage(data_dir)
+        """서버가 켜질 때 1번, 로그인 정보를 읽고 폴더/DB 를 준비합니다.
+
+        ``yield`` 앞은 서버 시작 시점, 뒤는 종료 시점입니다 (지금은 정리할 것이 없습니다).
+
+        Args:
+            _app: FastAPI 가 넘겨주는 앱 객체 (바깥의 ``app`` 을 쓰므로 사용하지 않음).
+        """
+        app.state.basic_auth = auth.load_basic_auth(auth_file)
+        storage.initialize_storage(data_dir)
         yield
 
     app = FastAPI(title="Ahoy Marina", lifespan=lifespan)
@@ -161,26 +121,21 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
 
     @app.middleware("http")
     async def require_basic_auth(request: Request, call_next):
-        """모든 요청 앞에서 실행되는 문지기(미들웨어): HTTP Basic 로그인 검사.
+        """모든 요청 앞에서 HTTP Basic 로그인을 검사하는 문지기(미들웨어)입니다.
 
-        브라우저가 보낸 "Authorization: Basic base64(아이디:비밀번호)" 를 풀어서 비교하고,
-        틀리면 401 을 돌려줘 브라우저가 로그인 창을 띄우게 합니다.
-        hmac.compare_digest 는 비교 시간으로 비밀번호를 추측하는 공격을 막는 비교 함수입니다.
+        검사 자체는 ``auth.is_authorized`` 가 하고, 여기서는 HTTP 응답만 정합니다.
+
+        Args:
+            request: 들어온 HTTP 요청.
+            call_next: 인증을 통과한 요청을 다음 처리 단계로 넘기는 함수.
+
+        Returns:
+            인증 성공이면 원래 API 의 응답. 실패면 401 + ``WWW-Authenticate`` 헤더
+            (브라우저가 로그인 창을 띄웁니다).
         """
         username, password = getattr(app.state, "basic_auth", (None, None))
         authorization = request.headers.get("authorization", "")
-        try:
-            scheme, encoded = authorization.split(" ", 1)
-            supplied = b64decode(encoded, validate=True).decode("utf-8")
-            supplied_username, supplied_password = supplied.split(":", 1)
-        except (ValueError, UnicodeDecodeError):
-            supplied_username, supplied_password = "", ""
-            scheme = ""
-        if (
-            scheme.lower() != "basic"
-            or not hmac.compare_digest(supplied_username, username or "")
-            or not hmac.compare_digest(supplied_password, password or "")
-        ):
+        if not auth.is_authorized(authorization, username, password):
             return HTMLResponse(
                 "Authentication required", status_code=401,
                 headers={"WWW-Authenticate": 'Basic realm="Ahoy Marina"'},
@@ -189,45 +144,45 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
 
     @app.get("/", response_class=HTMLResponse)
     def homepage() -> str:
-        """GET / : 웹 화면(app/index.html)을 그대로 돌려줍니다."""
+        """``GET /`` : 웹 화면(``app/index.html``)을 그대로 돌려줍니다.
+
+        Returns:
+            HTML 문서 문자열. 요청마다 파일을 새로 읽습니다.
+        """
         return Path(__file__).with_name("index.html").read_text(encoding="utf-8")
 
     @app.post("/yachts", status_code=201)
     def register_yacht(payload: YachtCreate) -> dict:
-        """POST /yachts : 요트 등록 + 요트 토큰 발행.
+        """``POST /yachts`` : 요트를 등록하고 요트 토큰을 발행합니다.
 
-        순서: ① 요트 ID(랜덤 32자) 만들기 → ② yachts 테이블에 저장
-              → ③ chain.create_yacht_token(yacht_id) 로 Solana devnet 에 토큰 1개 발행
-              → ④ 성공하면 받은 mint 주소를 DB 에 저장
-        출력: 요트 정보 JSON (mint_address 는 발행 실패/지갑 없음이면 null)
-        토큰 발행이 실패해도 요트 등록 자체는 성공으로 처리합니다.
+        순서:
+            ① 요트 ID(랜덤 32자) 만들기
+            ② ``yachts`` 테이블에 저장
+            ③ ``chain.create_yacht_token(yacht_id)`` 로 Solana devnet 에 토큰 1개 발행
+            ④ 발행에 성공하면 받은 mint 주소를 DB 에 저장
+
+        토큰 발행이 실패해도 요트 등록 자체는 성공(201)으로 처리합니다.
+
+        Args:
+            payload: 요트 이름, 선박번호, 소유주 이름.
+
+        Returns:
+            요트 정보 ``{id, name, vessel_number, owner_name, created_at, mint_address}``.
+            ``mint_address`` 는 지갑이 없거나 발행에 실패하면 ``None`` 입니다.
         """
         # ① 요트 고유 ID
         yacht_id = uuid.uuid4().hex
         created_at = now_utc()
-        connection = connect(db_path)
-        try:
-            with connection:
-                connection.execute(
-                    "INSERT INTO yachts (id, name, vessel_number, owner_name, created_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (yacht_id, payload.name, payload.vessel_number, payload.owner_name, created_at),
-                )
-        finally:
-            connection.close()
+        # ② DB 저장
+        storage.insert_yacht(
+            data_dir, yacht_id, payload.name, payload.vessel_number, payload.owner_name, created_at
+        )
 
         # ③ 블록체인: 요트 토큰 발행 (chain/__init__.py → chain/solana_token.py)
         mint_address = create_yacht_token(yacht_id)
         # ④ 발행 성공 시 토큰 주소 저장
         if mint_address:
-            connection = connect(db_path)
-            try:
-                with connection:
-                    connection.execute(
-                        "UPDATE yachts SET mint_address = ? WHERE id = ?", (mint_address, yacht_id)
-                    )
-            finally:
-                connection.close()
+            storage.set_mint_address(data_dir, yacht_id, mint_address)
         return {
             "id": yacht_id,
             "name": payload.name,
@@ -243,30 +198,38 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
         kind: str = Form(...),
         file: UploadFile = File(...),
     ) -> dict:
-        """POST /yachts/{yacht_id}/documents : 서류 업로드 + 해시 온체인 기록.
+        """``POST /yachts/{yacht_id}/documents`` : 서류를 업로드하고 해시를 온체인에 기록합니다.
 
-        입력: 서류 종류(등록증/정비/보험), 파일
-        순서: ① 종류·요트 존재 확인 → ② 파일 읽기(10MiB 초과면 413)
-              → ③ SHA-256 해시 계산 → ④ 파일을 uploads/ 에 저장 + documents 행 추가
-              → ⑤ chain.record_hash(yacht_id, 해시) 로 Solana devnet Memo 기록
-        출력: {id, kind, sha256, created_at}
+        순서:
+            ① 서류 종류·요트 존재 확인
+            ② 파일 읽기 (10 MiB 초과면 거절)
+            ③ SHA-256 해시 계산
+            ④ 파일을 ``uploads/`` 에 저장하고 ``documents`` 행 추가
+            ⑤ ``chain.record_hash(yacht_id, 해시)`` 로 Solana devnet Memo 기록
 
-        해시란? 파일 내용을 64자 지문으로 바꾼 값. 파일이 1바이트만 바뀌어도 해시가 완전히 달라지므로,
-        나중에 같은 파일의 해시를 다시 계산해 온체인 기록과 비교하면 위변조 여부를 알 수 있습니다.
-        파일 자체는 체인에 올리지 않고(개인정보·비용 문제) 해시만 올립니다.
+        해시란? 파일 내용을 64자 지문으로 바꾼 값입니다. 파일이 1바이트만 바뀌어도
+        해시가 완전히 달라지므로, 나중에 같은 파일의 해시를 다시 계산해 온체인 기록과
+        비교하면 위변조 여부를 알 수 있습니다. 파일 자체는 체인에 올리지 않고
+        (개인정보·비용 문제) 해시만 올립니다.
+
+        Args:
+            yacht_id: 서류를 붙일 요트 ID.
+            kind: 서류 종류. ``등록증``, ``정비``, ``보험`` 중 하나.
+            file: 업로드한 파일 (최대 10 MiB).
+
+        Returns:
+            저장한 서류 정보 ``{id, kind, sha256, created_at}``. 체인 기록에 실패해도
+            업로드는 성공(201)입니다.
+
+        Raises:
+            HTTPException: 지원하지 않는 종류(422), 없는 요트(404), 파일 크기 초과(413).
+            Exception: DB 저장에 실패하면 저장한 파일을 지운 뒤 원래 예외를 다시 던집니다.
         """
         # ① 입력 검사
         if kind not in {"등록증", "정비", "보험"}:
             raise HTTPException(status_code=422, detail="지원하지 않는 서류 종류입니다.")
 
-        connection = connect(db_path)
-        try:
-            yacht_exists = connection.execute(
-                "SELECT 1 FROM yachts WHERE id = ?", (yacht_id,)
-            ).fetchone()
-        finally:
-            connection.close()
-        if yacht_exists is None:
+        if not storage.yacht_exists(data_dir, yacht_id):
             raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
 
         # ② 최대 크기 + 1바이트까지만 읽어서, 넘치면 너무 큰 파일로 판단
@@ -277,28 +240,9 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
         # ③ SHA-256 해시 (16진수 64자)
         digest = hashlib.sha256(content).hexdigest()
         created_at = now_utc()
-        document_id = uuid.uuid4().hex
-        storage_name = f"{document_id}.upload"
-        upload_path = data_dir / "uploads" / storage_name
-        # ④ 파일 저장(같은 이름이 있으면 실패하도록 O_EXCL) → DB 행 추가.
-        #    DB 저장이 실패하면 방금 저장한 파일을 지워 파일/DB 가 어긋나지 않게 함.
-        descriptor = os.open(upload_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        # ④ 파일 저장 + DB 행 추가
         try:
-            with os.fdopen(descriptor, "wb") as stored_file:
-                stored_file.write(content)
-            connection = connect(db_path)
-            try:
-                with connection:
-                    connection.execute(
-                        "INSERT INTO documents (id, yacht_id, kind, sha256, created_at, storage_name) "
-                        "VALUES (?, ?, ?, ?, ?, ?)",
-                        (document_id, yacht_id, kind, digest, created_at, storage_name),
-                    )
-            finally:
-                connection.close()
-        except Exception:
-            upload_path.unlink(missing_ok=True)
-            raise
+            document_id = storage.save_document(data_dir, yacht_id, kind, digest, created_at, content)
         finally:
             file.file.close()
 
@@ -309,31 +253,22 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
 
     @app.get("/yachts/{yacht_id}")
     def yacht_history(yacht_id: str) -> dict:
-        """GET /yachts/{yacht_id} : 요트 정보 + 서류 이력 조회.
+        """``GET /yachts/{yacht_id}`` : 요트 정보와 서류 이력을 조회합니다.
 
-        출력: {id, name, vessel_number, owner_name, created_at, mint_address,
-               documents: [{kind, sha256, created_at}, ...]}  (서류는 오래된 순)
+        Args:
+            yacht_id: 조회할 요트 ID.
+
+        Returns:
+            ``{id, name, vessel_number, owner_name, created_at, mint_address,
+            documents: [{kind, sha256, created_at}, ...]}``. 서류는 오래된 순입니다.
+
+        Raises:
+            HTTPException: 없는 요트인 경우(404).
         """
-        connection = connect(db_path)
-        try:
-            yacht = connection.execute(
-                "SELECT id, name, vessel_number, owner_name, created_at, mint_address "
-                "FROM yachts WHERE id = ?",
-                (yacht_id,),
-            ).fetchone()
-            if yacht is None:
-                raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
-            documents = connection.execute(
-                "SELECT kind, sha256, created_at FROM documents "
-                "WHERE yacht_id = ? ORDER BY created_at, id",
-                (yacht_id,),
-            ).fetchall()
-        finally:
-            connection.close()
-        return {
-            **dict(yacht),
-            "documents": [dict(document) for document in documents],
-        }
+        history = storage.find_yacht_history(data_dir, yacht_id)
+        if history is None:
+            raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
+        return history
 
     return app
 
