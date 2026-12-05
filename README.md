@@ -49,6 +49,6 @@ python3 -m unittest discover -s tests -v
 ## Structure
 
 - `app/` — FastAPI API and minimal browser UI
-- `chain/` — isolated future on-chain integration; `record_hash` currently logs a placeholder event only
+- `chain/` — on-chain integration: records each document hash on Solana devnet with the Memo program (see `chain/README.md`)
 - `tests/` — API and UI tests (`python3 -m unittest discover -s tests -v`)
 - `Dockerfile`, `docker-compose.yml` — container build and local-only runtime

@@ -228,3 +228,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Solana wallets
+solana-*.json
+*keypair*.json
+id.json
