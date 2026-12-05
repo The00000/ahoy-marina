@@ -64,28 +64,6 @@ class YachtApiTests(unittest.TestCase):
         history = self.client.get(f"/yachts/{response.json()['id']}").json()
         self.assertIsNone(history["mint_address"])
 
-    def test_upload_links_document_to_yacht_token_and_stores_signature(self):
-        with patch("app.main.create_yacht_token", return_value="Mint111"):
-            yacht_id = self.register_yacht().json()["id"]
-        content = b"non-sensitive test document"
-        with patch("app.main.record_hash", return_value="Sig111") as record:
-            response = self.upload(yacht_id, content)
-        self.assertEqual(response.status_code, 201)
-        digest = hashlib.sha256(content).hexdigest()
-        record.assert_called_once_with(yacht_id, digest, mint_address="Mint111")
-        self.assertEqual(response.json()["tx_signature"], "Sig111")
-        document = self.client.get(f"/yachts/{yacht_id}").json()["documents"][0]
-        self.assertEqual(document["tx_signature"], "Sig111")
-
-    def test_upload_works_when_chain_record_fails(self):
-        yacht_id = self.register_yacht().json()["id"]
-        with patch("app.main.record_hash", return_value=None):
-            response = self.upload(yacht_id)
-        self.assertEqual(response.status_code, 201)
-        self.assertIsNone(response.json()["tx_signature"])
-        document = self.client.get(f"/yachts/{yacht_id}").json()["documents"][0]
-        self.assertIsNone(document["tx_signature"])
-
     def test_document_upload_records_sha256_and_timestamp(self):
         yacht_id = self.register_yacht().json()["id"]
         content = b"non-sensitive test document"
@@ -180,10 +158,6 @@ class MigrationTests(unittest.TestCase):
                 "vessel_number TEXT NOT NULL, owner_name TEXT NOT NULL, created_at TEXT NOT NULL)"
             )
             connection.execute("INSERT INTO yachts VALUES ('y1', 'A', 'B', 'C', 'now')")
-            connection.execute(
-                "CREATE TABLE documents (id TEXT PRIMARY KEY, yacht_id TEXT NOT NULL, kind TEXT NOT NULL, "
-                "sha256 TEXT NOT NULL, created_at TEXT NOT NULL, storage_name TEXT NOT NULL)"
-            )
             connection.commit()
             connection.close()
 
@@ -193,11 +167,9 @@ class MigrationTests(unittest.TestCase):
             connection = sqlite3.connect(data_dir / "app.db")
             columns = [row[1] for row in connection.execute("PRAGMA table_info(yachts)")]
             row = connection.execute("SELECT id, mint_address FROM yachts").fetchone()
-            document_columns = [row[1] for row in connection.execute("PRAGMA table_info(documents)")]
             connection.close()
         self.assertIn("mint_address", columns)
         self.assertEqual(row, ("y1", None))
-        self.assertIn("tx_signature", document_columns)
 
 
 if __name__ == "__main__":

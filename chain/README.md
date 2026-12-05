@@ -4,12 +4,12 @@ All on-chain code lives here. `app/` only calls `record_hash(yacht_id, hash)`.
 
 ```
 register → chain.create_yacht_token → SPL token (supply 1, decimals 0) → mint address (stored in DB)
-upload   → app: SHA-256 → chain.record_hash(mint) → Memo tx on Solana devnet → signature (stored in DB)
+upload   → app: SHA-256 → chain.record_hash → Memo tx on Solana devnet → signature
 ```
 
-- Yacht token: one transaction creates the mint, mints 1 to the service wallet, removes the mint authority (supply stays 1) and adds memo `ahoy:v1:yacht:<yacht_id>`. Document memos point at this mint.
+- Yacht token: one transaction creates the mint, mints 1 to the service wallet, removes the mint authority (supply stays 1) and adds memo `ahoy:v1:yacht:<yacht_id>`. Linking document hashes to the mint comes later.
 
-- Program: SPL Memo (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`); memo text `ahoy:v1:<mint>:<sha256>` (the yacht token's mint; falls back to the yacht id if the yacht has no token)
+- Program: SPL Memo (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`); memo text `ahoy:v1:<yacht_id>:<sha256>`
 - Network: devnet only (`AHOY_SOLANA_RPC_URL` must contain `devnet` or be local)
 - Wallet: `/secrets/solana-devnet.json` (override with `AHOY_SOLANA_KEYPAIR`). Never printed or logged.
 - No wallet or chain error → `record_hash` returns `None` and uploads keep working.

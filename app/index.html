@@ -122,17 +122,7 @@
         const list = document.createElement("ul");
         for (const item of yacht.documents) {
           const entry = document.createElement("li");
-          entry.textContent = `${item.kind} · ${item.sha256} · ${item.created_at} · `;
-          if (item.tx_signature) {
-            const txLink = document.createElement("a");
-            txLink.href = `https://explorer.solana.com/tx/${encodeURIComponent(item.tx_signature)}?cluster=devnet`;
-            txLink.target = "_blank";
-            txLink.rel = "noopener";
-            txLink.textContent = "온체인 기록 보기";
-            entry.append(txLink);
-          } else {
-            entry.append("온체인 기록 없음");
-          }
+          entry.textContent = `${item.kind} · ${item.sha256} · ${item.created_at}`;
           list.append(entry);
         }
         if (!yacht.documents.length) {

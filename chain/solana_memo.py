@@ -49,9 +49,8 @@ def load_keypair(path: Path) -> Keypair:
     return Keypair.from_bytes(bytes(secret))
 
 
-def memo_text(yacht_ref: str, sha256_hex: str) -> str:
-    """yacht_ref is the yacht token's mint address, or the yacht id if it has no token."""
-    return f"{MEMO_PREFIX}:{yacht_ref}:{sha256_hex}"
+def memo_text(yacht_id: str, sha256_hex: str) -> str:
+    return f"{MEMO_PREFIX}:{yacht_id}:{sha256_hex}"
 
 
 def memo_instruction(payer: Keypair, memo: str) -> Instruction:
@@ -115,12 +114,12 @@ class SolanaRpc:
         return False
 
 
-def send_memo(yacht_ref: str, sha256_hex: str, rpc: SolanaRpc | None = None,
+def send_memo(yacht_id: str, sha256_hex: str, rpc: SolanaRpc | None = None,
               payer: Keypair | None = None) -> str:
     payer = payer or load_keypair(keypair_path())
     rpc = rpc or SolanaRpc(rpc_url())
     transaction = build_memo_transaction(
-        payer, memo_text(yacht_ref, sha256_hex), rpc.latest_blockhash()
+        payer, memo_text(yacht_id, sha256_hex), rpc.latest_blockhash()
     )
     return rpc.send_transaction(transaction)
 

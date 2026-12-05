@@ -66,8 +66,7 @@ def initialize_storage(data_dir: Path) -> None:
                 kind TEXT NOT NULL CHECK (kind IN ('등록증', '정비', '보험')),
                 sha256 TEXT NOT NULL,
                 created_at TEXT NOT NULL,
-                storage_name TEXT NOT NULL,
-                tx_signature TEXT
+                storage_name TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_documents_yacht_created
                 ON documents(yacht_id, created_at);
@@ -76,10 +75,6 @@ def initialize_storage(data_dir: Path) -> None:
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(yachts)")}
         if "mint_address" not in columns:
             connection.execute("ALTER TABLE yachts ADD COLUMN mint_address TEXT")
-            connection.commit()
-        columns = {row["name"] for row in connection.execute("PRAGMA table_info(documents)")}
-        if "tx_signature" not in columns:
-            connection.execute("ALTER TABLE documents ADD COLUMN tx_signature TEXT")
             connection.commit()
 
 
@@ -185,12 +180,12 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
 
         connection = connect(db_path)
         try:
-            yacht = connection.execute(
-                "SELECT mint_address FROM yachts WHERE id = ?", (yacht_id,)
+            yacht_exists = connection.execute(
+                "SELECT 1 FROM yachts WHERE id = ?", (yacht_id,)
             ).fetchone()
         finally:
             connection.close()
-        if yacht is None:
+        if yacht_exists is None:
             raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
 
         content = file.file.read(MAX_UPLOAD_BYTES + 1)
@@ -222,24 +217,8 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
         finally:
             file.file.close()
 
-        tx_signature = record_hash(yacht_id, digest, mint_address=yacht["mint_address"])
-        if tx_signature:
-            connection = connect(db_path)
-            try:
-                with connection:
-                    connection.execute(
-                        "UPDATE documents SET tx_signature = ? WHERE id = ?",
-                        (tx_signature, document_id),
-                    )
-            finally:
-                connection.close()
-        return {
-            "id": document_id,
-            "kind": kind,
-            "sha256": digest,
-            "created_at": created_at,
-            "tx_signature": tx_signature,
-        }
+        record_hash(yacht_id, digest)
+        return {"id": document_id, "kind": kind, "sha256": digest, "created_at": created_at}
 
     @app.get("/yachts/{yacht_id}")
     def yacht_history(yacht_id: str) -> dict:
@@ -253,7 +232,7 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
             if yacht is None:
                 raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
             documents = connection.execute(
-                "SELECT kind, sha256, created_at, tx_signature FROM documents "
+                "SELECT kind, sha256, created_at FROM documents "
                 "WHERE yacht_id = ? ORDER BY created_at, id",
                 (yacht_id,),
             ).fetchall()
