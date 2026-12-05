@@ -1,8 +1,192 @@
-from fastapi import FastAPI
+import hashlib
+import logging
+import os
+import sqlite3
+import uuid
+from contextlib import asynccontextmanager, closing
+from datetime import datetime, timezone
+from pathlib import Path
 
-app = FastAPI()
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field, field_validator
+
+from chain import record_hash
+
+logger = logging.getLogger(__name__)
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+DEFAULT_DATA_DIR = Path(os.environ.get("AHOY_DATA_DIR", "/data"))
 
 
-@app.get("/")
-def hello() -> str:
-    return "ahoy-marina hello"
+class YachtCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    vessel_number: str = Field(min_length=1, max_length=100)
+    owner_name: str = Field(min_length=1, max_length=200)
+
+    @field_validator("name", "vessel_number", "owner_name")
+    @classmethod
+    def strip_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("값을 입력해 주세요.")
+        return value
+
+
+def connect(db_path: Path) -> sqlite3.Connection:
+    connection = sqlite3.connect(db_path)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    return connection
+
+
+def initialize_storage(data_dir: Path) -> None:
+    data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    uploads_dir = data_dir / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    db_path = data_dir / "app.db"
+    db_path.touch(mode=0o600, exist_ok=True)
+    os.chmod(db_path, 0o600)
+    with closing(connect(db_path)) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS yachts (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                vessel_number TEXT NOT NULL,
+                owner_name TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS documents (
+                id TEXT PRIMARY KEY,
+                yacht_id TEXT NOT NULL REFERENCES yachts(id) ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK (kind IN ('등록증', '정비', '보험')),
+                sha256 TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                storage_name TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_documents_yacht_created
+                ON documents(yacht_id, created_at);
+            """
+        )
+
+
+def now_utc() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def create_app(data_dir: Path = DEFAULT_DATA_DIR) -> FastAPI:
+    data_dir = Path(data_dir)
+    db_path = data_dir / "app.db"
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        initialize_storage(data_dir)
+        yield
+
+    app = FastAPI(title="Ahoy Marina", lifespan=lifespan)
+    app.state.data_dir = data_dir
+
+    @app.get("/", response_class=HTMLResponse)
+    def homepage() -> str:
+        return Path(__file__).with_name("index.html").read_text(encoding="utf-8")
+
+    @app.post("/yachts", status_code=201)
+    def register_yacht(payload: YachtCreate) -> dict:
+        yacht_id = uuid.uuid4().hex
+        created_at = now_utc()
+        connection = connect(db_path)
+        try:
+            with connection:
+                connection.execute(
+                    "INSERT INTO yachts (id, name, vessel_number, owner_name, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (yacht_id, payload.name, payload.vessel_number, payload.owner_name, created_at),
+                )
+        finally:
+            connection.close()
+        return {
+            "id": yacht_id,
+            "name": payload.name,
+            "vessel_number": payload.vessel_number,
+            "owner_name": payload.owner_name,
+            "created_at": created_at,
+        }
+
+    @app.post("/yachts/{yacht_id}/documents", status_code=201)
+    def upload_document(
+        yacht_id: str,
+        kind: str = Form(...),
+        file: UploadFile = File(...),
+    ) -> dict:
+        if kind not in {"등록증", "정비", "보험"}:
+            raise HTTPException(status_code=422, detail="지원하지 않는 서류 종류입니다.")
+
+        connection = connect(db_path)
+        try:
+            yacht_exists = connection.execute(
+                "SELECT 1 FROM yachts WHERE id = ?", (yacht_id,)
+            ).fetchone()
+        finally:
+            connection.close()
+        if yacht_exists is None:
+            raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
+
+        content = file.file.read(MAX_UPLOAD_BYTES + 1)
+        if len(content) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="파일 크기는 20MiB 이하여야 합니다.")
+
+        digest = hashlib.sha256(content).hexdigest()
+        created_at = now_utc()
+        document_id = uuid.uuid4().hex
+        storage_name = f"{document_id}.upload"
+        upload_path = data_dir / "uploads" / storage_name
+        descriptor = os.open(upload_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(descriptor, "wb") as stored_file:
+                stored_file.write(content)
+            connection = connect(db_path)
+            try:
+                with connection:
+                    connection.execute(
+                        "INSERT INTO documents (id, yacht_id, kind, sha256, created_at, storage_name) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        (document_id, yacht_id, kind, digest, created_at, storage_name),
+                    )
+            finally:
+                connection.close()
+        except Exception:
+            upload_path.unlink(missing_ok=True)
+            raise
+        finally:
+            file.file.close()
+
+        record_hash(yacht_id, digest)
+        return {"id": document_id, "kind": kind, "sha256": digest, "created_at": created_at}
+
+    @app.get("/yachts/{yacht_id}")
+    def yacht_history(yacht_id: str) -> dict:
+        connection = connect(db_path)
+        try:
+            yacht = connection.execute(
+                "SELECT id, name, vessel_number, owner_name, created_at "
+                "FROM yachts WHERE id = ?",
+                (yacht_id,),
+            ).fetchone()
+            if yacht is None:
+                raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
+            documents = connection.execute(
+                "SELECT kind, sha256, created_at FROM documents "
+                "WHERE yacht_id = ? ORDER BY created_at, id",
+                (yacht_id,),
+            ).fetchall()
+        finally:
+            connection.close()
+        return {
+            **dict(yacht),
+            "documents": [dict(document) for document in documents],
+        }
+
+    return app
+
+
+app = create_app()
