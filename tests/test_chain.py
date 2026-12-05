@@ -11,7 +11,7 @@ from solders.keypair import Keypair
 from solders.transaction import Transaction
 
 import chain
-from chain import solana_memo
+from chain import solana_memo, solana_token
 
 BLOCKHASH = "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N"
 SIGNATURE = "5" * 87
@@ -25,7 +25,9 @@ class FakeNode:
     def handler(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         method = body["method"]
-        if method == "getLatestBlockhash":
+        if method == "getMinimumBalanceForRentExemption":
+            result = 1461600
+        elif method == "getLatestBlockhash":
             result = {"value": {"blockhash": BLOCKHASH, "lastValidBlockHeight": 1}}
         elif method == "sendTransaction":
             self.sent.append(body["params"][0])
@@ -99,6 +101,63 @@ class RecordHashTests(unittest.TestCase):
         self.key_path.write_text(json.dumps(list(bytes(Keypair()))))
         with patch.object(solana_memo, "send_memo", side_effect=httpx.ConnectError("down")):
             self.assertIsNone(chain.record_hash("yacht-1", "ab" * 32))
+
+
+class YachtTokenTests(unittest.TestCase):
+    def test_mint_transaction_creates_fixed_supply_token(self):
+        node = FakeNode()
+        payer = Keypair()
+
+        mint, signature = solana_token.mint_yacht_token("yacht-1", rpc=node.rpc(), payer=payer)
+
+        self.assertEqual(signature, SIGNATURE)
+        tx = Transaction.from_bytes(base64.b64decode(node.sent[0]))
+        tx.verify()
+        keys = tx.message.account_keys
+        self.assertEqual(keys[0], payer.pubkey())
+        self.assertIn(mint, [str(key) for key in keys[: tx.message.header.num_required_signatures]])
+        programs = [str(keys[ix.program_id_index]) for ix in tx.message.instructions]
+        self.assertEqual(programs, [
+            "11111111111111111111111111111111",
+            str(solana_token.TOKEN_PROGRAM_ID),
+            str(solana_token.ASSOCIATED_TOKEN_PROGRAM_ID),
+            str(solana_token.TOKEN_PROGRAM_ID),
+            str(solana_token.TOKEN_PROGRAM_ID),
+            str(solana_memo.MEMO_PROGRAM_ID),
+        ])
+        data = [bytes(ix.data) for ix in tx.message.instructions]
+        self.assertEqual(data[1][:2], bytes([20, 0]))  # decimals 0
+        self.assertEqual(data[3], bytes([7]) + (1).to_bytes(8, "little"))  # supply 1
+        self.assertEqual(data[4], bytes([6, 0, 0]))  # mint authority removed
+        self.assertEqual(data[5].decode(), "ahoy:v1:yacht:yacht-1")
+
+
+class CreateYachtTokenTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.key_path = Path(self.temp_dir.name) / "solana-devnet.json"
+        self.env = patch.dict(os.environ, {"AHOY_SOLANA_KEYPAIR": str(self.key_path)})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.temp_dir.cleanup()
+
+    def test_without_wallet_returns_none(self):
+        self.assertIsNone(chain.create_yacht_token("yacht-1"))
+
+    def test_with_wallet_returns_mint_address(self):
+        self.key_path.write_text(json.dumps(list(bytes(Keypair()))))
+        node = FakeNode()
+        with patch.object(solana_memo, "SolanaRpc", lambda url: node.rpc()):
+            mint = chain.create_yacht_token("yacht-1")
+        self.assertEqual(len(node.sent), 1)
+        self.assertTrue(mint)
+
+    def test_chain_failure_returns_none(self):
+        self.key_path.write_text(json.dumps(list(bytes(Keypair()))))
+        with patch.object(solana_token, "mint_yacht_token", side_effect=httpx.ConnectError("down")):
+            self.assertIsNone(chain.create_yacht_token("yacht-1"))
 
 
 if __name__ == "__main__":

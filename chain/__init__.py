@@ -23,3 +23,23 @@ def record_hash(yacht_id: str, hash: str) -> str | None:
         return None
     logger.info("record_hash sent for yacht_id=%s signature=%s", yacht_id, signature)
     return signature
+
+
+def create_yacht_token(yacht_id: str) -> str | None:
+    """Mint one token for a yacht (supply 1) and return its mint address.
+
+    Returns None (and logs why) when no wallet is configured or the chain call
+    fails, so yacht registration keeps working without the chain.
+    """
+    from chain import solana_memo, solana_token
+
+    if not solana_memo.keypair_path().is_file():
+        logger.info("create_yacht_token skipped: no wallet configured (yacht_id=%s)", yacht_id)
+        return None
+    try:
+        mint, signature = solana_token.mint_yacht_token(yacht_id)
+    except Exception as error:  # never let the chain break a registration
+        logger.warning("create_yacht_token failed for yacht_id=%s: %s", yacht_id, type(error).__name__)
+        return None
+    logger.info("yacht token minted yacht_id=%s mint=%s signature=%s", yacht_id, mint, signature)
+    return mint

@@ -3,8 +3,11 @@
 All on-chain code lives here. `app/` only calls `record_hash(yacht_id, hash)`.
 
 ```
-upload → app: SHA-256 → chain.record_hash → Memo tx on Solana devnet → signature
+register → chain.create_yacht_token → SPL token (supply 1, decimals 0) → mint address (stored in DB)
+upload   → app: SHA-256 → chain.record_hash → Memo tx on Solana devnet → signature
 ```
+
+- Yacht token: one transaction creates the mint, mints 1 to the service wallet, removes the mint authority (supply stays 1) and adds memo `ahoy:v1:yacht:<yacht_id>`. Linking document hashes to the mint comes later.
 
 - Program: SPL Memo (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`); memo text `ahoy:v1:<yacht_id>:<sha256>`
 - Network: devnet only (`AHOY_SOLANA_RPC_URL` must contain `devnet` or be local)
@@ -16,7 +19,7 @@ upload → app: SHA-256 → chain.record_hash → Memo tx on Solana devnet → s
 ```bash
 # 1. create the wallet (prints only the public key)
 docker compose run --rm -v /home/to/ahoy-secrets:/out ahoy-marina python -m chain.keygen /out/solana-devnet.json
-# 2. fund it and record one test hash (prints the signature and an explorer link)
+# 2. fund it, record one test hash and mint one test yacht token (prints signatures and explorer links)
 docker compose run --rm ahoy-marina python -m chain.try_devnet --airdrop
 ```
 

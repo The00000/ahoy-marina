@@ -46,6 +46,24 @@ class YachtApiTests(unittest.TestCase):
         self.assertEqual(history.json()["name"], "Sea Star")
         self.assertEqual(history.json()["documents"], [])
 
+    def test_registration_stores_yacht_token_mint(self):
+        with patch("app.main.create_yacht_token", return_value="MintAddress111") as mint:
+            response = self.register_yacht()
+        self.assertEqual(response.status_code, 201)
+        yacht_id = response.json()["id"]
+        mint.assert_called_once_with(yacht_id)
+        self.assertEqual(response.json()["mint_address"], "MintAddress111")
+        history = self.client.get(f"/yachts/{yacht_id}").json()
+        self.assertEqual(history["mint_address"], "MintAddress111")
+
+    def test_registration_works_when_token_mint_fails(self):
+        with patch("app.main.create_yacht_token", return_value=None):
+            response = self.register_yacht()
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(response.json()["mint_address"])
+        history = self.client.get(f"/yachts/{response.json()['id']}").json()
+        self.assertIsNone(history["mint_address"])
+
     def test_document_upload_records_sha256_and_timestamp(self):
         yacht_id = self.register_yacht().json()["id"]
         content = b"non-sensitive test document"
@@ -124,6 +142,34 @@ class BasicAuthTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             with TestClient(create_app(data_dir=self.data_dir, auth_file=self.secret_path)):
                 pass
+
+
+
+class MigrationTests(unittest.TestCase):
+    def test_adds_mint_address_column_to_existing_database(self):
+        import sqlite3
+        from app.main import initialize_storage
+
+        with tempfile.TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            connection = sqlite3.connect(data_dir / "app.db")
+            connection.execute(
+                "CREATE TABLE yachts (id TEXT PRIMARY KEY, name TEXT NOT NULL, "
+                "vessel_number TEXT NOT NULL, owner_name TEXT NOT NULL, created_at TEXT NOT NULL)"
+            )
+            connection.execute("INSERT INTO yachts VALUES ('y1', 'A', 'B', 'C', 'now')")
+            connection.commit()
+            connection.close()
+
+            initialize_storage(data_dir)
+            initialize_storage(data_dir)  # idempotent
+
+            connection = sqlite3.connect(data_dir / "app.db")
+            columns = [row[1] for row in connection.execute("PRAGMA table_info(yachts)")]
+            row = connection.execute("SELECT id, mint_address FROM yachts").fetchone()
+            connection.close()
+        self.assertIn("mint_address", columns)
+        self.assertEqual(row, ("y1", None))
 
 
 if __name__ == "__main__":

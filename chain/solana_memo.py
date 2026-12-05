@@ -53,12 +53,16 @@ def memo_text(yacht_id: str, sha256_hex: str) -> str:
     return f"{MEMO_PREFIX}:{yacht_id}:{sha256_hex}"
 
 
-def build_memo_transaction(payer: Keypair, memo: str, blockhash: Hash) -> Transaction:
-    instruction = Instruction(
+def memo_instruction(payer: Keypair, memo: str) -> Instruction:
+    return Instruction(
         MEMO_PROGRAM_ID,
         memo.encode("utf-8"),
         [AccountMeta(payer.pubkey(), is_signer=True, is_writable=True)],
     )
+
+
+def build_memo_transaction(payer: Keypair, memo: str, blockhash: Hash) -> Transaction:
+    instruction = memo_instruction(payer, memo)
     message = Message.new_with_blockhash([instruction], payer.pubkey(), blockhash)
     return Transaction([payer], message, blockhash)
 

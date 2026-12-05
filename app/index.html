@@ -107,6 +107,18 @@
         const heading = document.createElement("h3");
         heading.textContent = `${yacht.name} · ${yacht.vessel_number} · ${yacht.owner_name}`;
         history.append(heading);
+        const token = document.createElement("p");
+        if (yacht.mint_address) {
+          const link = document.createElement("a");
+          link.href = `https://explorer.solana.com/address/${encodeURIComponent(yacht.mint_address)}?cluster=devnet`;
+          link.target = "_blank";
+          link.rel = "noopener";
+          link.textContent = yacht.mint_address;
+          token.append("요트 토큰: ", link);
+        } else {
+          token.textContent = "요트 토큰: 아직 발행되지 않음";
+        }
+        history.append(token);
         const list = document.createElement("ul");
         for (const item of yacht.documents) {
           const entry = document.createElement("li");

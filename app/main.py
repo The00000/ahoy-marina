@@ -13,7 +13,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, field_validator
 
-from chain import record_hash
+from chain import create_yacht_token, record_hash
 
 logger = logging.getLogger(__name__)
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -57,7 +57,8 @@ def initialize_storage(data_dir: Path) -> None:
                 name TEXT NOT NULL,
                 vessel_number TEXT NOT NULL,
                 owner_name TEXT NOT NULL,
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                mint_address TEXT
             );
             CREATE TABLE IF NOT EXISTS documents (
                 id TEXT PRIMARY KEY,
@@ -71,6 +72,10 @@ def initialize_storage(data_dir: Path) -> None:
                 ON documents(yacht_id, created_at);
             """
         )
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(yachts)")}
+        if "mint_address" not in columns:
+            connection.execute("ALTER TABLE yachts ADD COLUMN mint_address TEXT")
+            connection.commit()
 
 
 def now_utc() -> str:
@@ -144,12 +149,24 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
                 )
         finally:
             connection.close()
+
+        mint_address = create_yacht_token(yacht_id)
+        if mint_address:
+            connection = connect(db_path)
+            try:
+                with connection:
+                    connection.execute(
+                        "UPDATE yachts SET mint_address = ? WHERE id = ?", (mint_address, yacht_id)
+                    )
+            finally:
+                connection.close()
         return {
             "id": yacht_id,
             "name": payload.name,
             "vessel_number": payload.vessel_number,
             "owner_name": payload.owner_name,
             "created_at": created_at,
+            "mint_address": mint_address,
         }
 
     @app.post("/yachts/{yacht_id}/documents", status_code=201)
@@ -208,7 +225,7 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
         connection = connect(db_path)
         try:
             yacht = connection.execute(
-                "SELECT id, name, vessel_number, owner_name, created_at "
+                "SELECT id, name, vessel_number, owner_name, created_at, mint_address "
                 "FROM yachts WHERE id = ?",
                 (yacht_id,),
             ).fetchone()

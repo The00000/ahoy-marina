@@ -1,4 +1,4 @@
-"""Record one test hash on devnet and print the transaction signature.
+"""Record one test hash and mint one test yacht token on devnet.
 
 Usage: python -m chain.try_devnet [--airdrop]
 """
@@ -6,7 +6,7 @@ Usage: python -m chain.try_devnet [--airdrop]
 import hashlib
 import sys
 
-from chain import solana_memo
+from chain import solana_memo, solana_token
 
 LAMPORTS_PER_SOL = 1_000_000_000
 
@@ -36,7 +36,15 @@ def main(argv: list[str]) -> int:
     print(f"signature: {signature}")
     print(f"confirmed: {confirmed}")
     print(f"explorer: {solana_memo.explorer_url(signature)}")
-    return 0 if confirmed else 1
+    if not confirmed:
+        return 1
+
+    mint, mint_signature = solana_token.mint_yacht_token("test-yacht", rpc=rpc, payer=payer)
+    minted = rpc.wait_confirmed(mint_signature)
+    print(f"yacht token mint: {mint}")
+    print(f"confirmed: {minted}")
+    print(f"explorer: https://explorer.solana.com/address/{mint}?cluster=devnet")
+    return 0 if minted else 1
 
 
 if __name__ == "__main__":
