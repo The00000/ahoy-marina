@@ -1,0 +1,12 @@
+.git
+.env
+.env.*
+secrets/
+data/
+*.pem
+*.key
+__pycache__/
+*.py[cod]
+solana-*.json
+*keypair*.json
+id.json
