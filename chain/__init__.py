@@ -5,8 +5,11 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-def record_hash(yacht_id: str, hash: str) -> str | None:
+def record_hash(yacht_id: str, hash: str, mint_address: str | None = None) -> str | None:
     """Record a document hash on chain and return the transaction signature.
+
+    When the yacht has a token, the memo points at its mint address so the
+    document is linked to that token; otherwise it falls back to the yacht id.
 
     Returns None (and logs why) when no wallet is configured or the chain call
     fails, so document uploads keep working without the chain.
@@ -17,7 +20,7 @@ def record_hash(yacht_id: str, hash: str) -> str | None:
         logger.info("record_hash skipped: no wallet configured (yacht_id=%s)", yacht_id)
         return None
     try:
-        signature = solana_memo.send_memo(yacht_id, hash)
+        signature = solana_memo.send_memo(mint_address or yacht_id, hash)
     except Exception as error:  # never let the chain break an upload
         logger.warning("record_hash failed for yacht_id=%s: %s", yacht_id, type(error).__name__)
         return None

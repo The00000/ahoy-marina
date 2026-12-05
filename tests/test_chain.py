@@ -97,6 +97,19 @@ class RecordHashTests(unittest.TestCase):
         self.assertNotIn(json.dumps(secret), joined)
         self.assertNotIn(str(payer), joined)
 
+    def test_memo_points_at_mint_when_given(self):
+        with patch.object(solana_memo, "send_memo", return_value=SIGNATURE) as send:
+            self.key_path.write_text(json.dumps(list(bytes(Keypair()))))
+            signature = chain.record_hash("yacht-1", "ab" * 32, mint_address="Mint111")
+        self.assertEqual(signature, SIGNATURE)
+        send.assert_called_once_with("Mint111", "ab" * 32)
+
+    def test_memo_falls_back_to_yacht_id_without_mint(self):
+        with patch.object(solana_memo, "send_memo", return_value=SIGNATURE) as send:
+            self.key_path.write_text(json.dumps(list(bytes(Keypair()))))
+            chain.record_hash("yacht-1", "ab" * 32)
+        send.assert_called_once_with("yacht-1", "ab" * 32)
+
     def test_chain_failure_returns_none(self):
         self.key_path.write_text(json.dumps(list(bytes(Keypair()))))
         with patch.object(solana_memo, "send_memo", side_effect=httpx.ConnectError("down")):
