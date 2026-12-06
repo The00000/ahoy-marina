@@ -3,6 +3,9 @@ services:
     build: .
     user: "1000:1000"
     restart: unless-stopped
+    environment:
+      # QR 에 넣을 외부 HTTPS 주소 (Tailscale Funnel)
+      AHOY_PUBLIC_URL: https://alpha.chimera-theropod.ts.net:10000
     ports:
       - "127.0.0.1:8000:8000"
     volumes:

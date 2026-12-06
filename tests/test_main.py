@@ -197,6 +197,10 @@ class YachtApiTests(unittest.TestCase):
         qr = self.client.get(f"/verify/{dep['id']}/qr.svg")
         self.assertEqual(qr.status_code, 200)
         self.assertEqual(qr.headers["content-type"], "image/svg+xml")
+        with patch.dict("os.environ", {"AHOY_PUBLIC_URL": "https://marina.example/"}), \
+                patch("app.main.segno.make", wraps=__import__("segno").make) as make:
+            self.client.get(f"/verify/{dep['id']}/qr.svg")
+        self.assertEqual(make.call_args.args[0], f"https://marina.example/verify/{dep['id']}")
         self.assertEqual(self.client.get("/static/css/main.css").status_code, 200)
 
         for method, path in (

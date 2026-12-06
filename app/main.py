@@ -191,7 +191,9 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
     @app.get("/verify/{departure_id}/qr.svg")
     def verify_qr(departure_id: str, request: Request) -> Response:
         """``GET /verify/{id}/qr.svg`` : 공개 확인 페이지 주소를 담은 QR 코드(SVG)."""
-        url = str(request.url_for("verify_page", departure_id=departure_id))
+        # Funnel 같은 HTTPS 프록시 뒤에서는 요청 주소가 http:// 로 보여서, 외부 주소를 설정으로 받습니다.
+        public_url = os.environ.get("AHOY_PUBLIC_URL", "").rstrip("/")
+        url = f"{public_url}/verify/{departure_id}" if public_url else str(request.url_for("verify_page", departure_id=departure_id))
         buffer = io.BytesIO()
         segno.make(url, error="m").save(buffer, kind="svg", scale=6, border=2, dark="#0d1b2a", xmldecl=False)
         return Response(buffer.getvalue(), media_type="image/svg+xml")
