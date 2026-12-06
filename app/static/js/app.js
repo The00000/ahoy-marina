@@ -1,25 +1,17 @@
 /**
- * Ahoy Marina 프런트엔드 메인 컨트롤러.
+ * 현장 출항 앱(``/``) 컨트롤러: ① 요트 목록 → ② 출항 전 체크리스트 → ③ 기록 확인.
  *
- * 3단계 출항 워크플로우(① 요트 목록 → ② 출항 전 체크리스트 → ③ 기록 확인)와
- * 기존 요트 등록·서류 관리 탭을 조율합니다.
+ * 요트 등록·서류 관리는 관리자 사이트(``/admin``, ``admin.js``)에 있습니다.
  */
 
-import {
-  USE_MOCK,
-  createDeparture,
-  getYachtHistory,
-  listYachts,
-  resetDemoData,
-} from "./api/client.js";
+import { createDeparture, getMe, getYachtHistory, listYachts } from "./api/client.js";
 import { renderChecklist } from "./views/checklist.js";
-import { initLegacyPanel } from "./views/legacyPanel.js";
 import { renderRecordView } from "./views/recordView.js";
 import { renderYachtList } from "./views/yachtList.js";
 
 const state = {
-  activeTab: "departure", // "departure" | "legacy"
-  step: 1,                // 1 | 2 | 3
+  user: "",
+  step: 1, // 1 | 2 | 3
   yachts: [],
   selectedYacht: null,
   departures: [],
@@ -27,190 +19,84 @@ const state = {
 };
 
 const statusEl = document.getElementById("status");
-const modeBadgeEl = document.getElementById("mode-badge");
-const resetDemoBtn = document.getElementById("reset-demo-btn");
-
-const tabDepartureBtn = document.getElementById("tab-departure");
-const tabLegacyBtn = document.getElementById("tab-legacy");
-const departurePane = document.getElementById("departure-pane");
-const legacyPane = document.getElementById("legacy-pane");
-
-const stepPills = [
-  document.getElementById("step-pill-1"),
-  document.getElementById("step-pill-2"),
-  document.getElementById("step-pill-3"),
-];
-const stepContentEl = document.getElementById("step-content");
+const contentEl = document.getElementById("step-content");
+const stepEls = [1, 2, 3].map((n) => document.getElementById(`step-${n}`));
 
 function setStatus(message, kind = "") {
   statusEl.textContent = message;
   statusEl.className = kind ? `status-banner ${kind}` : "status-banner";
 }
 
-function updateModeBanner() {
-  modeBadgeEl.textContent = USE_MOCK
-    ? "MOCK 모드 (백엔드 미연결)"
-    : "LIVE API 연결됨";
-  if (!USE_MOCK) {
-    resetDemoBtn.classList.add("hidden");
-  }
+function go(step) {
+  state.step = step;
+  setStatus("");
+  render();
+  window.scrollTo({ top: 0 });
 }
 
-function switchTab(tabName) {
-  state.activeTab = tabName;
-  const isDep = tabName === "departure";
-  tabDepartureBtn.classList.toggle("active", isDep);
-  tabLegacyBtn.classList.toggle("active", !isDep);
-  departurePane.classList.toggle("hidden", !isDep);
-  legacyPane.classList.toggle("hidden", isDep);
+async function loadDepartures(yacht) {
+  const history = await getYachtHistory(yacht.id);
+  state.departures = history.departures || [];
 }
 
-function updateStepper() {
-  stepPills.forEach((pill, index) => {
-    const stepNum = index + 1;
-    pill.classList.toggle("active", state.step === stepNum);
-    pill.classList.toggle("done", state.step > stepNum);
-    pill.disabled = stepNum > 1 && !state.selectedYacht;
+function render() {
+  stepEls.forEach((li, index) => {
+    li.classList.toggle("active", state.step === index + 1);
+    li.classList.toggle("done", state.step > index + 1);
   });
-}
-
-async function refreshYachts() {
-  state.yachts = await listYachts();
-  if (state.selectedYacht) {
-    const updated = state.yachts.find((y) => y.id === state.selectedYacht.id);
-    if (updated) state.selectedYacht = updated;
-  }
-}
-
-function renderCurrentStep() {
-  updateStepper();
 
   if (state.step === 1) {
-    renderYachtList(stepContentEl, state.yachts, {
+    renderYachtList(contentEl, state.yachts, {
       onStartChecklist(yacht) {
         state.selectedYacht = yacht;
-        state.step = 2;
-        setStatus("");
-        renderCurrentStep();
+        go(2);
       },
       async onViewLatestRecord(yacht) {
         state.selectedYacht = yacht;
         try {
-          const history = await getYachtHistory(yacht.id);
-          state.departures = history.departures || [];
+          await loadDepartures(yacht);
           state.activeRecord = state.departures[0] || null;
-          state.step = 3;
-          setStatus("");
-          renderCurrentStep();
+          go(3);
         } catch (error) {
           setStatus(error.message || String(error), "error");
         }
       },
     });
-    return;
-  }
-
-  if (state.step === 2 && state.selectedYacht) {
-    renderChecklist(stepContentEl, state.selectedYacht, {
-      onBack() {
-        state.step = 1;
-        setStatus("");
-        renderCurrentStep();
-      },
-      async onSubmitChecklist(payload, options) {
+  } else if (state.step === 2) {
+    renderChecklist(contentEl, state.selectedYacht, state.user, {
+      onBack: () => go(1),
+      async onSubmitChecklist(payload) {
         try {
-          const record = await createDeparture(state.selectedYacht.id, payload, options);
-          await refreshYachts();
-          const history = await getYachtHistory(state.selectedYacht.id);
-          state.departures = history.departures || [record];
+          const record = await createDeparture(state.selectedYacht.id, payload);
+          state.yachts = await listYachts();
+          state.selectedYacht = state.yachts.find((y) => y.id === record.yacht_id) || state.selectedYacht;
+          await loadDepartures(state.selectedYacht);
           state.activeRecord = record;
-          state.step = 3;
-          setStatus(
-            record.tx_signature
-              ? `✅ ${state.selectedYacht.name} 출항 체크리스트가 박제되었습니다.`
-              : `⚠ 네트워크/지갑 미설정으로 로컬에만 저장되었습니다.`,
-            record.tx_signature ? "success" : ""
-          );
-          renderCurrentStep();
+          go(3);
+          if (!record.tx_signature) setStatus("⚠ 체인 전송에 실패해 마리나 DB에만 저장됐어요.");
         } catch (error) {
           setStatus(error.message || String(error), "error");
         }
       },
     });
-    return;
-  }
-
-  if (state.step === 3 && state.selectedYacht) {
-    renderRecordView(
-      stepContentEl,
-      state.selectedYacht,
-      state.activeRecord,
-      state.departures,
-      {
-        onBackToList() {
-          state.step = 1;
-          setStatus("");
-          renderCurrentStep();
-        },
-        onNewChecklist() {
-          state.step = 2;
-          setStatus("");
-          renderCurrentStep();
-        },
-        onSelectRecord(record) {
-          state.activeRecord = record;
-          renderCurrentStep();
-        },
-      }
-    );
+  } else {
+    renderRecordView(contentEl, state.selectedYacht, state.activeRecord, state.departures, {
+      onBackToList: () => go(1),
+      onNewChecklist: () => go(2),
+      onSelectRecord(record) {
+        state.activeRecord = record;
+        go(3);
+      },
+    });
   }
 }
 
 async function bootstrap() {
-  updateModeBanner();
-
-  tabDepartureBtn.addEventListener("click", () => switchTab("departure"));
-  tabLegacyBtn.addEventListener("click", () => switchTab("legacy"));
-
-  stepPills[0].addEventListener("click", () => {
-    state.step = 1;
-    renderCurrentStep();
-  });
-  stepPills[1].addEventListener("click", () => {
-    if (!state.selectedYacht) return;
-    state.step = 2;
-    renderCurrentStep();
-  });
-  stepPills[2].addEventListener("click", async () => {
-    if (!state.selectedYacht) return;
-    const history = await getYachtHistory(state.selectedYacht.id);
-    state.departures = history.departures || [];
-    state.activeRecord = state.activeRecord || state.departures[0] || null;
-    state.step = 3;
-    renderCurrentStep();
-  });
-
-  resetDemoBtn.addEventListener("click", async () => {
-    await resetDemoData();
-    state.selectedYacht = null;
-    state.activeRecord = null;
-    state.departures = [];
-    state.step = 1;
-    await refreshYachts();
-    renderCurrentStep();
-    setStatus("데모 데이터를 초기 상태로 되돌렸습니다.", "success");
-  });
-
-  initLegacyPanel({
-    onStatus: setStatus,
-    onDataChanged: async () => {
-      await refreshYachts();
-      if (state.step === 1) renderCurrentStep();
-    },
-  });
-
-  await refreshYachts();
-  renderCurrentStep();
+  const [me, yachts] = await Promise.all([getMe(), listYachts()]);
+  state.user = me.username;
+  state.yachts = yachts;
+  document.getElementById("user-name").textContent = me.username;
+  render();
 }
 
 bootstrap().catch((error) => setStatus(error.message || String(error), "error"));

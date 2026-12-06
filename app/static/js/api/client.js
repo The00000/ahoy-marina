@@ -11,6 +11,8 @@
  *   - GET  /yachts/{id}/departures     → 출항 체크리스트 이력
  *   - POST /yachts/{id}/documents      → 서류 업로드
  *   - POST /yachts/{id}/departures     → 출항 체크리스트 저장 + record_hash() + tx_signature 반환
+ *   - GET  /departures/{id}/verify     → DB 원본 재계산 해시 ↔ 체인 Memo 해시 대조
+ *   - GET  /me                         → 로그인한 아이디
  */
 
 import {
@@ -80,4 +82,18 @@ export async function createDeparture(yachtId, payload, options = {}) {
 export async function resetDemoData() {
   if (!USE_MOCK) return null;
   return resetMockDb();
+}
+
+export async function getMe() {
+  if (USE_MOCK) return { username: "데모 선장" };
+  return requestJson("/me");
+}
+
+/**
+ * "원본과 대조": 서버가 DB 원본으로 해시를 다시 계산해 체인 Memo 해시와 비교합니다.
+ * @returns {Promise<{recomputed_sha256: string, chain_sha256: string|null, tx_signature: string|null, match: boolean}>}
+ */
+export async function verifyDeparture(departureId) {
+  if (USE_MOCK) throw new Error("Mock 모드에서는 체인 대조를 지원하지 않습니다.");
+  return requestJson(`/departures/${encodeURIComponent(departureId)}/verify`);
 }

@@ -342,3 +342,10 @@ def find_yacht_departures(data_dir: Path, yacht_id: str) -> list[dict] | None:
             (yacht_id,),
         ).fetchall()
     return [_departure_row_to_dict(row) for row in rows]
+
+
+def find_departure(data_dir: Path, departure_id: str) -> dict | None:
+    """출항 기록 1건을 읽습니다. 없으면 ``None``."""
+    with closing(connect(data_dir / "app.db")) as connection:
+        row = connection.execute("SELECT * FROM departures WHERE id = ?", (departure_id,)).fetchone()
+    return _departure_row_to_dict(row) if row else None

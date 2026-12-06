@@ -1,9 +1,10 @@
-"""chain 패키지의 입구. app/ 은 여기 있는 함수 두 개만 부릅니다.
+"""chain 패키지의 입구. app/ 은 여기 있는 함수 세 개만 부릅니다.
 
     app/main.py register_yacht ──▶ create_yacht_token(yacht_id) ──▶ solana_token.mint_yacht_token
     app/main.py upload_document ─▶ record_hash(yacht_id, hash)  ──▶ solana_memo.send_memo
+    app/main.py verify_departure ─▶ read_recorded_hash(yacht_id, sig) ─▶ solana_memo.read_memo
 
-두 함수 공통 규칙:
+공통 규칙:
   - 지갑 파일(/secrets/solana-devnet.json)이 없으면 아무것도 안 하고 None
   - 블록체인 오류가 나도 예외를 밖으로 던지지 않고 None (등록·업로드가 깨지지 않게)
   - 로그에는 요트 ID, 주소, 서명만 남기고 지갑 비밀키는 절대 남기지 않음
@@ -42,6 +43,32 @@ def record_hash(yacht_id: str, hash: str) -> str | None:
         return None
     logger.info("record_hash sent for yacht_id=%s signature=%s", yacht_id, signature)
     return signature
+
+
+def read_recorded_hash(yacht_id: str, signature: str) -> str | None:
+    """체인에 기록된 Memo 에서 해시를 다시 읽어 옵니다 ("원본과 대조" 용).
+
+    읽기만 하므로 지갑이 필요 없습니다.
+
+    Args:
+        yacht_id: 요트 ID. Memo 가 이 요트의 것인지 확인합니다.
+        signature: ``record_hash`` 가 돌려준 트랜잭션 서명.
+
+    Returns:
+        체인에 기록된 SHA-256. 트랜잭션을 못 찾거나, 다른 요트의 Memo 이거나,
+        네트워크 오류면 ``None``.
+    """
+    from chain import solana_memo
+
+    try:
+        memo = solana_memo.read_memo(signature)
+    except Exception as error:  # 대조 화면이 체인 오류로 깨지지 않게
+        logger.warning("read_recorded_hash failed for yacht_id=%s: %s", yacht_id, type(error).__name__)
+        return None
+    prefix = f"{solana_memo.MEMO_PREFIX}:{yacht_id}:"
+    if not memo or not memo.startswith(prefix):
+        return None
+    return memo[len(prefix):]
 
 
 def create_yacht_token(yacht_id: str) -> str | None:

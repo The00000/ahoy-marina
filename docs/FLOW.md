@@ -90,7 +90,7 @@ upload_document()                        app/main.py
 GET /yachts/{yacht_id} → yacht_history()   app/main.py
    → storage.find_yacht_history()          app/storage.py
    → {요트 정보, mint_address, documents:[{kind, sha256, created_at}]}
-   → 화면(app/index.html loadHistory)이 토큰 주소를 Explorer 링크로 표시
+   → 관리자 사이트(app/admin.html, legacyPanel.js loadHistory)이 토큰 주소를 Explorer 링크로 표시
 ```
 
 ## 4. 위변조 확인 원리
@@ -109,10 +109,11 @@ A == B → 그때 그 파일 그대로 ✅      A != B → 바뀐 파일 ❌
 | `app/main.py` | HTTP API (검사, 상태 코드, 처리 순서) | `create_app`, `register_yacht`, `upload_document`, `yacht_history` |
 | `app/storage.py` | SQLite DB, 업로드 파일 | `initialize_storage`, `insert_yacht`, `save_document`, `find_yacht_history` |
 | `app/auth.py` | HTTP Basic 인증 | `load_basic_auth`, `is_authorized` |
-| `app/index.html` | 웹 화면 | `loadHistory` |
-| `chain/__init__.py` | app ↔ chain 입구 | `create_yacht_token`, `record_hash` |
+| `app/index.html` | 현장 출항 앱 (요트 선택 → 안전 체크 → 기록 확인·원본 대조) | `app.js` |
+| `app/admin.html` | 마리나 관리자 사이트 (요트 등록·서류·이력) | `admin.js`, `loadHistory` |
+| `chain/__init__.py` | app ↔ chain 입구 | `create_yacht_token`, `record_hash`, `read_recorded_hash` |
 | `chain/solana_token.py` | 요트 토큰 발행 | `mint_yacht_token`, `build_yacht_token_transaction` |
-| `chain/solana_memo.py` | 지갑, RPC, Memo | `load_keypair`, `SolanaRpc`, `send_memo` |
+| `chain/solana_memo.py` | 지갑, RPC, Memo | `load_keypair`, `SolanaRpc`, `send_memo`, `read_memo` |
 | `chain/keygen.py` | 지갑 파일 만들기 (1번만) | `main` |
 | `chain/try_devnet.py` | devnet 연결 수동 확인 | `main` |
 

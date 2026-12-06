@@ -4,10 +4,12 @@
   1. POST /yachts                 요트 등록 → DB 저장 → chain.create_yacht_token() 으로 요트 토큰 발행
   2. POST /yachts/{id}/documents  서류 업로드 → SHA-256 해시 계산 → 파일·DB 저장 → chain.record_hash() 로 온체인 기록
   3. GET  /yachts/{id}            요트 정보 + 서류 목록(해시, 시각) 조회
-  4. GET  /                       간단한 웹 화면(app/index.html)
+  4. GET  /                       현장 출항 앱(app/index.html) — 선장·현장 담당용 모바일 화면 3개
+  5. GET  /admin                  마리나 관리자 사이트(app/admin.html) — 요트 등록·서류·이력
+  6. GET  /departures/{id}/verify DB 원본으로 해시 재계산 → 체인 Memo 해시와 대조
 
-블록체인 코드는 전부 chain/ 폴더에 있고, 이 파일은 chain 의 함수 두 개
-(create_yacht_token, record_hash)만 부릅니다. 그래서 나중에 chain/ 내부를
+블록체인 코드는 전부 chain/ 폴더에 있고, 이 파일은 chain 의 함수 세 개
+(create_yacht_token, record_hash, read_recorded_hash)만 부릅니다. 그래서 나중에 chain/ 내부를
 Rust 등으로 바꿔도 이 파일은 고칠 필요가 없습니다.
 
 app/ 의 역할 분담:
@@ -32,7 +34,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app import auth, storage
 # app/ 이 아는 chain 함수는 이 두 개뿐 (chain/__init__.py)
-from chain import create_yacht_token, record_hash
+from chain import create_yacht_token, read_recorded_hash, record_hash
 
 # 업로드 파일 최대 크기: 10 MiB
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -180,6 +182,44 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
             HTML 문서 문자열. 요청마다 파일을 새로 읽습니다.
         """
         return Path(__file__).with_name("index.html").read_text(encoding="utf-8")
+
+    @app.get("/admin", response_class=HTMLResponse)
+    def admin_page() -> str:
+        """``GET /admin`` : 마리나 관리자 사이트(``app/admin.html``)를 돌려줍니다."""
+        return Path(__file__).with_name("admin.html").read_text(encoding="utf-8")
+
+    @app.get("/me")
+    def me() -> dict:
+        """``GET /me`` : 로그인한 아이디를 돌려줍니다 (화면 상단 사용자 표시용).
+
+        shortcut: 계정이 Basic Auth 하나뿐이라 그 아이디를 그대로 돌려줌, 다중 계정이 생기면 요청 헤더에서 읽도록 변경.
+        """
+        return {"username": app.state.basic_auth[0]}
+
+    @app.get("/departures/{departure_id}/verify")
+    def verify_departure(departure_id: str) -> dict:
+        """``GET /departures/{id}/verify`` : "원본과 대조".
+
+        DB 에 저장된 원본(``canonical_json``)으로 SHA-256 을 다시 계산하고, 체인 Memo 에
+        기록된 해시와 비교합니다. DB 의 ``sha256`` 칸이 아니라 체인 값과 비교해야
+        DB 가 통째로 조작돼도 잡아낼 수 있습니다.
+
+        Returns:
+            ``{recomputed_sha256, chain_sha256, tx_signature, match}``.
+            체인에서 못 읽으면 ``chain_sha256`` 은 ``None``, ``match`` 는 ``False``.
+        """
+        departure = storage.find_departure(data_dir, departure_id)
+        if departure is None:
+            raise HTTPException(status_code=404, detail="출항 기록을 찾을 수 없습니다.")
+        recomputed = hashlib.sha256(departure["canonical_json"].encode("utf-8")).hexdigest()
+        signature = departure["tx_signature"]
+        chain_sha256 = read_recorded_hash(departure["yacht_id"], signature) if signature else None
+        return {
+            "recomputed_sha256": recomputed,
+            "chain_sha256": chain_sha256,
+            "tx_signature": signature,
+            "match": chain_sha256 is not None and chain_sha256 == recomputed,
+        }
 
     @app.get("/yachts")
     def list_yachts_endpoint() -> list[dict]:

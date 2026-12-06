@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ahoy Marina · 관리자</title>
+  <link rel="stylesheet" href="/static/css/main.css">
+</head>
+<body class="site-admin">
+  <header class="appbar">
+    <div class="appbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">🏢</span>
+        <div>
+          <strong>Ahoy Marina</strong>
+          <small>마리나 관리자</small>
+        </div>
+      </div>
+      <div class="user-chip" title="로그인한 사용자">
+        <span class="role">마리나 관리자</span>
+        <strong id="user-name">…</strong>
+      </div>
+    </div>
+  </header>
+
+  <main class="page page-wide">
+    <p id="status" class="status-banner" role="status" aria-live="polite"></p>
+
+    <section class="panel">
+      <h2>등록된 요트</h2>
+      <div id="yacht-table" aria-live="polite"></div>
+    </section>
+
+    <div class="admin-grid">
+      <section class="panel">
+        <h2>요트 등록</h2>
+        <p class="muted">등록하면 devnet 에 요트 토큰 1개가 발행돼요.</p>
+        <form id="yacht-form" class="stack">
+          <label class="field">요트 이름
+            <input name="name" type="text" maxlength="200" required placeholder="예: ABC호">
+          </label>
+          <label class="field">선박번호
+            <input name="vessel_number" type="text" maxlength="100" required placeholder="예: BS-2041">
+          </label>
+          <label class="field">소유주 이름
+            <input name="owner_name" type="text" maxlength="200" required placeholder="예: 김선장">
+          </label>
+          <button class="btn btn-primary" type="submit">등록</button>
+        </form>
+      </section>
+
+      <section class="panel">
+        <h2>서류 업로드</h2>
+        <p class="muted">파일은 마리나 서버에만, 체인에는 해시만 올라가요.</p>
+        <form id="document-form" class="stack">
+          <label class="field">요트 ID
+            <input id="document-yacht-id" name="yacht_id" type="text" required placeholder="위 표에서 ID 선택">
+          </label>
+          <label class="field">종류
+            <select name="kind" required>
+              <option value="등록증">등록증</option>
+              <option value="정비">정비</option>
+              <option value="보험">보험</option>
+            </select>
+          </label>
+          <label class="field">파일
+            <input name="file" type="file" required>
+          </label>
+          <button class="btn btn-primary" type="submit">서류 업로드</button>
+        </form>
+      </section>
+    </div>
+
+    <section class="panel">
+      <h2>이력 조회</h2>
+      <div class="row">
+        <input id="history-yacht-id" type="text" required placeholder="요트 ID">
+        <button id="load-history" class="btn" type="button">조회</button>
+      </div>
+      <div id="history" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <footer class="site-switch">
+    <a href="/">⛵ 현장 출항 앱으로 →</a>
+  </footer>
+
+  <script type="module" src="/static/js/admin.js"></script>
+</body>
+</html>

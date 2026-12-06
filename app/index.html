@@ -2,89 +2,42 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Ahoy Marina</title>
-  <link rel="stylesheet" href="./static/css/main.css">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a4f8f">
+  <title>Ahoy Marina · 현장 출항</title>
+  <link rel="stylesheet" href="/static/css/main.css">
 </head>
-<body>
-  <main class="container">
-    <header class="topbar">
+<body class="site-field">
+  <header class="appbar">
+    <div class="appbar-inner">
       <div class="brand">
-        <h1>⛵ Ahoy Marina</h1>
-        <p>요트 출항 전 안전 체크리스트 및 온체인 해시 기록</p>
-      </div>
-      <div class="topbar-actions">
-        <span id="mode-badge" class="mode-badge">MOCK 모드</span>
-        <button id="reset-demo-btn" class="btn-sm" type="button">데모 초기화</button>
-      </div>
-    </header>
-
-    <nav class="tabs" aria-label="화면 전환">
-      <button id="tab-departure" class="tab-btn active" type="button">출항 체크리스트</button>
-      <button id="tab-legacy" class="tab-btn" type="button">요트 등록 · 서류 관리</button>
-    </nav>
-
-    <p id="status" class="status-banner" role="status" aria-live="polite"></p>
-
-    <!-- 메인 3단계 출항 워크플로우 -->
-    <section id="departure-pane">
-      <div class="stepper" role="tablist" aria-label="출항 절차">
-        <button id="step-pill-1" class="step-pill active" type="button">① 요트 목록</button>
-        <button id="step-pill-2" class="step-pill" type="button" disabled>② 출항 전 체크리스트</button>
-        <button id="step-pill-3" class="step-pill" type="button" disabled>③ 기록 확인</button>
-      </div>
-      <div id="step-content" aria-live="polite"></div>
-    </section>
-
-    <!-- 기존 요트 등록 / 서류 업로드 / 이력 조회 (호환 유지) -->
-    <section id="legacy-pane" class="legacy-grid hidden">
-      <section class="panel">
-        <h2>요트 등록</h2>
-        <form id="yacht-form" class="legacy-form">
-          <label class="field-label">요트 이름
-            <input name="name" type="text" maxlength="200" required placeholder="예: ABC호">
-          </label>
-          <label class="field-label">선박번호
-            <input name="vessel_number" type="text" maxlength="100" required placeholder="예: BS-2041">
-          </label>
-          <label class="field-label">소유주 이름
-            <input name="owner_name" type="text" maxlength="200" required placeholder="예: 김선장">
-          </label>
-          <div><button class="btn-primary" type="submit">등록</button></div>
-        </form>
-      </section>
-
-      <section class="panel">
-        <h2>서류 업로드</h2>
-        <form id="document-form" class="legacy-form">
-          <label class="field-label">요트 ID
-            <input id="document-yacht-id" name="yacht_id" type="text" required placeholder="예: yacht-abc-001">
-          </label>
-          <label class="field-label">종류
-            <select name="kind" required>
-              <option value="등록증">등록증</option>
-              <option value="정비">정비</option>
-              <option value="보험">보험</option>
-            </select>
-          </label>
-          <label class="field-label">파일
-            <input name="file" type="file" required>
-          </label>
-          <div><button class="btn-primary" type="submit">서류 업로드</button></div>
-        </form>
-      </section>
-
-      <section class="panel">
-        <h2>이력 조회</h2>
-        <div class="action-row" style="margin-bottom: 0.75rem;">
-          <input id="history-yacht-id" type="text" required placeholder="요트 ID (예: yacht-abc-001)" style="flex: 1;">
-          <button id="load-history" data-action="loadHistory" type="button">조회</button>
+        <span class="brand-mark" aria-hidden="true">⛵</span>
+        <div>
+          <strong>Ahoy Marina</strong>
+          <small>현장 출항 앱</small>
         </div>
-        <div id="history" aria-live="polite"></div>
-      </section>
-    </section>
+      </div>
+      <div class="user-chip" title="로그인한 사용자">
+        <span class="role">선장 · 현장 담당</span>
+        <strong id="user-name">…</strong>
+      </div>
+    </div>
+    <ol class="stepper" aria-label="출항 절차">
+      <li id="step-1" class="active"><span>1</span>요트 선택</li>
+      <li id="step-2"><span>2</span>안전 체크</li>
+      <li id="step-3"><span>3</span>기록 확인</li>
+    </ol>
+  </header>
+
+  <main class="page">
+    <p id="status" class="status-banner" role="status" aria-live="polite"></p>
+    <div id="step-content" aria-live="polite"></div>
   </main>
 
-  <script type="module" src="./static/js/app.js"></script>
+  <footer class="site-switch">
+    <a href="/admin">🏢 마리나 관리자 사이트로 →</a>
+  </footer>
+
+  <script type="module" src="/static/js/app.js"></script>
 </body>
 </html>

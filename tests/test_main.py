@@ -155,13 +155,61 @@ class YachtApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 422)
 
-    def test_homepage_contains_registration_and_history_ui(self):
-        """첫 화면에 등록·업로드 폼과 이력 조회 코드가 있습니다."""
-        response = self.client.get("/")
-        self.assertEqual(response.status_code, 200)
-        self.assertIn("yacht-form", response.text)
-        self.assertIn("document-form", response.text)
-        self.assertIn("loadHistory", response.text)
+    def test_field_app_and_admin_site_are_separate(self):
+        """``/`` 는 현장 출항 앱, ``/admin`` 은 등록·업로드·이력 조회 관리자 사이트입니다."""
+        field = self.client.get("/")
+        self.assertEqual(field.status_code, 200)
+        self.assertIn("step-content", field.text)
+        self.assertNotIn("yacht-form", field.text)
+
+        admin = self.client.get("/admin")
+        self.assertEqual(admin.status_code, 200)
+        self.assertIn("yacht-form", admin.text)
+        self.assertIn("document-form", admin.text)
+        self.assertIn("load-history", admin.text)
+
+    def test_me_returns_logged_in_username(self):
+        """``/me`` 는 로그인한 아이디를 돌려줍니다."""
+        self.assertEqual(self.client.get("/me").json(), {"username": "test"})
+
+    def create_departure(self, yacht_id, signature="SigDeparture111"):
+        """출항 기록 1건을 만드는 헬퍼입니다 (체인 전송은 가짜)."""
+        with patch("app.main.record_hash", return_value=signature):
+            return self.client.post(
+                f"/yachts/{yacht_id}/departures",
+                json={"inspector_name": "김선장", "passenger_count": 5, "checks": {"신분증": True}},
+            ).json()
+
+    def test_verify_compares_db_original_with_chain_hash(self):
+        """대조는 DB 원본 재계산 해시를 체인 Memo 해시와 비교합니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        dep = self.create_departure(yacht_id)
+
+        with patch("app.main.read_recorded_hash", return_value=dep["sha256"]) as read:
+            ok = self.client.get(f"/departures/{dep['id']}/verify").json()
+        read.assert_called_once_with(yacht_id, "SigDeparture111")
+        self.assertTrue(ok["match"])
+        self.assertEqual(ok["recomputed_sha256"], dep["sha256"])
+
+        with patch("app.main.read_recorded_hash", return_value="0" * 64):
+            self.assertFalse(self.client.get(f"/departures/{dep['id']}/verify").json()["match"])
+
+        # DB 원본이 조작되면 DB 의 sha256 칸과 상관없이 체인 값과 달라집니다.
+        with closing(sqlite3.connect(self.data_dir / "app.db")) as db, db:
+            db.execute("UPDATE departures SET canonical_json = replace(canonical_json, '5', '6')")
+        with patch("app.main.read_recorded_hash", return_value=dep["sha256"]):
+            self.assertFalse(self.client.get(f"/departures/{dep['id']}/verify").json()["match"])
+
+    def test_verify_without_chain_record_and_missing(self):
+        """체인 기록이 없으면 체인을 조회하지 않고 불일치, 없는 기록은 404 입니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        dep = self.create_departure(yacht_id, signature=None)
+        with patch("app.main.read_recorded_hash") as read:
+            result = self.client.get(f"/departures/{dep['id']}/verify").json()
+        read.assert_not_called()
+        self.assertIsNone(result["chain_sha256"])
+        self.assertFalse(result["match"])
+        self.assertEqual(self.client.get("/departures/missing/verify").status_code, 404)
 
     def test_list_yachts_and_departure_checklist_flow(self):
         """요트 목록 조회와 출항 체크리스트 박제·대조용 JSON 저장이 동작합니다."""

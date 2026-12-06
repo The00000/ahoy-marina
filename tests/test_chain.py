@@ -103,6 +103,39 @@ class SolanaMemoTests(unittest.TestCase):
             rpc.call("getBalance", [])
 
 
+class ReadRecordedHashTests(unittest.TestCase):
+    """``chain.read_recorded_hash`` 테스트 (체인 Memo 다시 읽기)."""
+
+    def rpc_returning(self, result):
+        """``getTransaction`` 에 ``result`` 를 돌려주는 가짜 RPC 를 만듭니다."""
+        def handler(request):
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": result})
+        return REAL_RPC("https://api.devnet.solana.com", httpx.Client(transport=httpx.MockTransport(handler)))
+
+    def transaction(self, memo):
+        """jsonParsed 형식의 Memo 트랜잭션 응답입니다."""
+        return {"transaction": {"message": {"instructions": [
+            {"programId": str(solana_memo.MEMO_PROGRAM_ID), "program": "spl-memo", "parsed": memo},
+        ]}}}
+
+    def test_returns_hash_for_matching_yacht(self):
+        """같은 요트의 Memo 면 해시만 돌려줍니다."""
+        rpc = self.rpc_returning(self.transaction(f"ahoy:v1:yacht-1:{'ab' * 32}"))
+        with patch.object(solana_memo, "SolanaRpc", return_value=rpc):
+            self.assertEqual(chain.read_recorded_hash("yacht-1", SIGNATURE), "ab" * 32)
+
+    def test_other_yacht_missing_tx_or_error_returns_none(self):
+        """다른 요트의 Memo, 없는 트랜잭션, 네트워크 오류는 모두 ``None`` 입니다."""
+        cases = [
+            self.rpc_returning(self.transaction(f"ahoy:v1:yacht-2:{'ab' * 32}")),
+            self.rpc_returning(None),
+            FakeNode().rpc(),  # getTransaction 에 error 응답
+        ]
+        for rpc in cases:
+            with self.subTest(rpc=rpc), patch.object(solana_memo, "SolanaRpc", return_value=rpc):
+                self.assertIsNone(chain.read_recorded_hash("yacht-1", SIGNATURE))
+
+
 class RecordHashTests(unittest.TestCase):
     """``chain.record_hash`` 테스트. 지갑 경로는 임시 폴더로 바꿔 둡니다."""
 

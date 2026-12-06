@@ -319,3 +319,27 @@ def explorer_url(signature: str) -> str:
         devnet 용 Explorer URL.
     """
     return f"https://explorer.solana.com/tx/{signature}?cluster=devnet"
+
+
+def read_memo(signature: str, rpc: SolanaRpc | None = None) -> str | None:
+    """트랜잭션에 실린 Memo 문자열을 체인에서 다시 읽어 옵니다 (원본 대조용).
+
+    Args:
+        signature: ``send_memo`` 가 돌려준 트랜잭션 서명.
+        rpc: 사용할 RPC 클라이언트. 없으면 ``rpc_url()`` 로 만듭니다.
+
+    Returns:
+        Memo 문자열. 트랜잭션이 아직 없거나 Memo 가 없으면 ``None``.
+    """
+    rpc = rpc or SolanaRpc(rpc_url())
+    result = rpc.call(
+        "getTransaction",
+        [signature, {"encoding": "jsonParsed", "commitment": "confirmed",
+                     "maxSupportedTransactionVersion": 0}],
+    )
+    if not result:
+        return None
+    for instruction in result["transaction"]["message"]["instructions"]:
+        if instruction.get("programId") == str(MEMO_PROGRAM_ID):
+            return instruction.get("parsed")
+    return None
