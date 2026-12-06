@@ -14,14 +14,12 @@
   <header class="masthead band">
     <div class="bar">
       <p class="wordmark"><strong>Ahoy Marina</strong><span>마리나 관리자</span></p>
-      <p class="who" title="로그인한 사용자"><span>관리자</span><strong id="user-name">…</strong></p>
+      <p class="who" title="로그인한 사용자"><span>관리자 계정</span><strong id="user-name">…</strong></p>
     </div>
     <nav class="gnb" aria-label="메뉴">
       <ul>
         <li><a href="#/" data-route="list">요트 목록</a></li>
         <li><a href="#/new" data-route="new">요트 등록</a></li>
-        <li><a href="/">현장 앱</a></li>
-        <li><a href="/check">공개 조회</a></li>
       </ul>
     </nav>
   </header>
@@ -31,7 +29,7 @@
     <noscript><p class="status-banner">요트를 관리하려면 JavaScript를 켜 주세요.</p></noscript>
 
     <section id="list-view">
-      <div class="screen-title"><h1 id="registry-title">요트</h1><p>요트를 열면 토큰, 서류, 출항 기록을 봐요.</p></div>
+      <div class="screen-title"><h1>요트 목록</h1><p>요트를 열면 토큰, 서류, 출항 기록이 나와요</p></div>
       <div id="yacht-table" class="registry" aria-live="polite"></div>
     </section>
 
@@ -52,7 +50,7 @@
     </section>
 
     <section id="detail-view" hidden>
-      <div class="screen-title"><h1 id="detail-name"></h1><p id="detail-meta"></p></div>
+      <div class="screen-title"><h1 id="detail-name"></h1><p id="detail-meta" class="yacht-meta"></p></div>
       <div id="detail-token" class="chain-note"></div>
       <div class="admin-grid detail-grid">
         <section class="panel">
@@ -88,6 +86,16 @@
       </form>
     </section>
   </main>
+
+  <footer class="site-switch">
+    <nav aria-label="역할별 화면">
+      <ul>
+        <li><a href="/admin" aria-current="true"><strong>마리나 관리자</strong><span>요트 등록과 서류 관리</span></a></li>
+        <li><a href="/"><strong>요트 대여업체</strong><span>출항 전 안전 점검</span></a></li>
+        <li><a href="/check"><strong>일반 사용자</strong><span>로그인 없이 출항 기록 확인</span></a></li>
+      </ul>
+    </nav>
+  </footer>
 
   <script type="module" src="/static/js/admin.js"></script>
 </body>

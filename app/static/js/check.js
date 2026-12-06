@@ -29,18 +29,16 @@ async function search() {
   }
   const list = el("ul", "history-list", records.map((rec) => {
     const link = el("a", "", [
-      el("span", "", formatDateTime(rec.created_at, { seconds: true })),
-      el("span", "", `${rec.passenger_count}명`),
+      el("strong", "", formatDateTime(rec.created_at, { seconds: true })),
+      el("span", "", `${rec.passenger_count}명 승선`),
+      el("span", `badge ${rec.on_chain ? "badge-ok" : "badge-warn"}`, rec.on_chain ? "체인 기록됨" : "체인 미기록"),
     ]);
     link.href = `/verify/${rec.id}`;
-    return el("li", "", [
-      link,
-      el("span", `badge ${rec.on_chain ? "badge-ok" : "badge-warn"}`, rec.on_chain ? "체인 기록" : "체인 미기록"),
-    ]);
+    return el("li", "", [link]);
   }));
   resultsEl.replaceChildren(el("section", "record-history", [
-    el("h2", "", `${records[0].yacht_name} (${records[0].vessel_number}) 최근 출항 ${records.length}건`),
-    el("p", "muted", "기록을 누르면 바뀌지 않았는지 직접 확인해요."),
+    el("h2", "", `${records[0].yacht_name} 최근 출항 ${records.length}건`),
+    el("p", "muted", "기록을 누르면 바뀌지 않았는지 내 기기가 확인해요"),
     list,
   ]));
 }

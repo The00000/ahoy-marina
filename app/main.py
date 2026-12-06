@@ -112,6 +112,14 @@ class DepartureCreate(BaseModel):
     checks: dict[str, bool] = Field(min_length=1)
 
 
+def login_required() -> HTMLResponse:
+    """401 + 브라우저 로그인 창. 본문은 로그인 창을 닫았을 때 보이는 화면입니다."""
+    return HTMLResponse(
+        Path(__file__).with_name("login.html").read_text(encoding="utf-8"),
+        status_code=401, headers={"WWW-Authenticate": 'Basic realm="Ahoy Marina"'},
+    )
+
+
 def now_utc() -> str:
     """현재 시각을 UTC ISO 8601 문자열로 돌려줍니다.
 
@@ -184,15 +192,14 @@ def create_app(
         if auth.is_authorized(authorization, *getattr(app.state, "basic_auth", (None, None))):
             request.state.role = "admin"
         elif operator and auth.is_authorized(authorization, *operator):
+            if request.url.path == "/admin":
+                # 푸터에서 관리자로 넘어온 경우: 403 으로 막지 않고 관리자 로그인 창을 띄워 계정을 바꾸게 해요.
+                return login_required()
             if admin_only(request.method, request.url.path):
-                # 401 이 아니라 403: 다시 로그인 창을 띄우지 않고 권한이 없다고만 알려요.
                 return HTMLResponse("관리자만 쓸 수 있어요.", status_code=403)
             request.state.role = "operator"
         else:
-            return HTMLResponse(
-                "Authentication required", status_code=401,
-                headers={"WWW-Authenticate": 'Basic realm="Ahoy Marina"'},
-            )
+            return login_required()
         return await call_next(request)
 
     @app.get("/", response_class=HTMLResponse)

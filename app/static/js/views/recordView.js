@@ -1,5 +1,5 @@
 /**
- * ③ 기록 확인 화면(업체용): 기록 1건과 공개 확인 링크·QR. 그 요트의 기록 목록은 ``renderHistoryView`` 로 따로 봅니다.
+ * ③ 기록 확인 화면(업체용): 기록 1건과 공개 확인 링크·QR. 전체 목록은 ``renderHistoryView`` 입니다.
  *
  * 검증은 공개 확인 페이지(``/verify/{id}``, ``verify.js``)에서 보는 사람의 브라우저가 합니다.
  */
@@ -10,17 +10,10 @@ import { el, formatDateTime, hashCode } from "./dom.js";
 /**
  * @param {HTMLElement} container
  * @param {object} yacht
- * @param {object|null} record
- * @param {{ onNewChecklist: () => void, onShowHistory: () => void }} handlers
+ * @param {object} record
+ * @param {{ onNewChecklist: () => void }} handlers
  */
-export function renderRecordView(container, yacht, record, { onNewChecklist, onShowHistory }) {
-  container.replaceChildren();
-
-  if (!record) {
-    container.append(el("div", "panel", [el("h1", "", "기록 확인"), el("p", "", "아직 출항 기록이 없어요.")]));
-    return;
-  }
-
+export function renderRecordView(container, yacht, record, { onNewChecklist }) {
   const onChain = Boolean(record.tx_signature);
   const facts = [fact("요트", yacht.name), fact("승선 인원", `${record.passenger_count}명`)];
   // 예전 기록에만 점검자 이름이 남아 있어요. 새 기록은 개인정보를 받지 않아요.
@@ -66,43 +59,37 @@ export function renderRecordView(container, yacht, record, { onNewChecklist, onS
     share.append(el("p", "status-banner", "체인에 기록되지 않아 공개 확인을 할 수 없어요. 네트워크와 지갑 설정을 확인한 뒤 다시 점검해 주세요."));
   }
 
-  const newBtn = el("button", "btn btn-ghost", "새 출항 점검");
+  const newBtn = el("button", "btn record-next", `${yacht.name} 새로 점검`);
   newBtn.type = "button";
   newBtn.addEventListener("click", onNewChecklist);
-  const historyBtn = el("button", "btn btn-ghost", `${yacht.name} 출항 기록 전체`);
-  historyBtn.type = "button";
-  historyBtn.addEventListener("click", onShowHistory);
 
-  container.append(sheet, share, el("div", "record-next", [newBtn, historyBtn]));
+  container.replaceChildren(sheet, share, newBtn);
 }
 
 /**
- * 요트 한 척의 출항 기록 목록. 하나를 고르면 ③ 기록 확인 화면으로 갑니다.
+ * 출항 기록 목록(모든 요트, 최신순). 하나를 고르면 그 기록과 QR 을 봅니다.
  *
  * @param {HTMLElement} container
- * @param {object} yacht
- * @param {Array<object>} departures 최신순
- * @param {{ onSelectRecord: (rec: object) => void }} handlers
+ * @param {Array<{ yacht: object, record: object }>} entries
+ * @param {{ onSelectRecord: (entry: { yacht: object, record: object }) => void }} handlers
  */
-export function renderHistoryView(container, yacht, departures, { onSelectRecord }) {
-  const title = el("div", "screen-title", [el("h1", "", `${yacht.name} 출항 기록`), el("p", "", `${departures.length}건, 최신순이에요. 누르면 기록과 QR을 봐요.`)]);
-  if (!departures.length) {
-    container.replaceChildren(title, el("p", "muted", "아직 출항 기록이 없어요."));
+export function renderHistoryView(container, entries, { onSelectRecord }) {
+  const title = el("div", "screen-title", [el("h1", "", "출항 기록"), el("p", "", "기록을 누르면 손님에게 보여 줄 QR이 나와요")]);
+  if (!entries.length) {
+    container.replaceChildren(title, el("p", "empty", "아직 출항 기록이 없어요"));
     return;
   }
-  const list = el("ul", "history-list", departures.map((dep) => {
+  container.replaceChildren(title, el("ul", "history-list", entries.map((entry) => {
+    const { yacht, record } = entry;
     const pick = el("button", "", [
-      el("span", "", formatDateTime(dep.created_at, { seconds: true })),
-      el("span", "", `${dep.passenger_count}명`),
+      el("strong", "", yacht.name),
+      el("span", "", `${formatDateTime(record.created_at)}, ${record.passenger_count}명`),
+      el("span", `badge ${record.tx_signature ? "badge-ok" : "badge-warn"}`, record.tx_signature ? "체인 기록됨" : "체인 미기록"),
     ]);
     pick.type = "button";
-    pick.addEventListener("click", () => onSelectRecord(dep));
-    return el("li", "", [
-      pick,
-      el("span", `badge ${dep.tx_signature ? "badge-ok" : "badge-warn"}`, dep.tx_signature ? "체인 기록" : "DB에만 저장"),
-    ]);
-  }));
-  container.replaceChildren(title, list);
+    pick.addEventListener("click", () => onSelectRecord(entry));
+    return el("li", "", [pick]);
+  })));
 }
 
 function copyButton(url) {

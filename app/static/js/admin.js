@@ -67,8 +67,9 @@ async function renderDetail(yachtId) {
   const yacht = await getYachtHistory(yachtId);
   document.getElementById("detail-name").textContent = yacht.name;
   document.getElementById("upload-link").href = `#/yachts/${encodeURIComponent(yachtId)}/documents`;
-  document.getElementById("detail-meta").textContent =
-    `선박번호 ${yacht.vessel_number} · 소유주 ${yacht.owner_name} · 등록 ${formatDateTime(yacht.created_at)}`;
+  document.getElementById("detail-meta").replaceChildren(
+    el("span", "", yacht.vessel_number), el("span", "", `선주 ${yacht.owner_name}`), el("span", "", `${formatDateTime(yacht.created_at)} 등록`)
+  );
 
   document.getElementById("detail-token").replaceChildren(...(yacht.mint_address
     ? [
@@ -89,7 +90,7 @@ async function renderDetail(yachtId) {
   const departures = yacht.departures || [];
   document.getElementById("departures").replaceChildren(...(departures.length
     ? departures.map((dep) => el("li", "", [
-      el("span", "", `${formatDateTime(dep.created_at, { seconds: true })} · ${dep.passenger_count}명`),
+      el("span", "", `${formatDateTime(dep.created_at)}, ${dep.passenger_count}명`),
       dep.tx_signature
         ? externalLink("공개 확인", `/verify/${encodeURIComponent(dep.id)}`)
         : el("span", "badge badge-warn", "체인 미기록"),

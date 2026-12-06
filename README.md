@@ -40,7 +40,7 @@ Two accounts, one `username:password` line per file:
 | File (in `/home/to/ahoy-secrets/`) | Who | Can use |
 |---|---|---|
 | `basic-auth.txt` (required) | Marina admin | everything, including `/admin`, yacht registration and document upload |
-| `operator-auth.txt` (optional) | Rental company staff | field app `/` and departure checks; `/admin`, yacht registration and uploads return 403 |
+| `operator-auth.txt` (optional) | Rental company staff | field app `/` and departure checks; `/admin` asks for the admin login, yacht registration and uploads return 403 |
 
 Anyone can use `/check` (look up by vessel number or verify link) and `/verify/{id}` without logging in.
 

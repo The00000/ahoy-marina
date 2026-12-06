@@ -179,7 +179,7 @@ class YachtApiTests(unittest.TestCase):
         self.assertEqual(self.client.get("/me", auth=("crew", "crew-password")).json(), {"username": "crew", "role": "operator"})
 
     def test_operator_can_inspect_departures_but_not_manage_yachts(self):
-        """대여업체 계정은 현장 앱과 출항 점검만, 관리자 일(화면·요트 등록·서류)은 403 입니다."""
+        """대여업체 계정은 현장 앱과 출항 점검만, 요트 등록·서류 업로드는 403 입니다."""
         yacht_id = self.register_yacht().json()["id"]
         crew = ("crew", "crew-password")
         self.assertEqual(self.client.get("/", auth=crew).status_code, 200)
@@ -190,7 +190,11 @@ class YachtApiTests(unittest.TestCase):
                 f"/yachts/{yacht_id}/departures", auth=crew, json={"passenger_count": 2, "checks": {"a": True}}
             )
         self.assertEqual(created.status_code, 201)
-        for method, path in (("get", "/admin"), ("post", "/yachts"), ("post", f"/yachts/{yacht_id}/documents")):
+        # 화면은 401 로 로그인 창을 다시 띄워 관리자 계정으로 바꿀 수 있게 합니다.
+        switch = self.client.get("/admin", auth=crew)
+        self.assertEqual(switch.status_code, 401)
+        self.assertIn("www-authenticate", switch.headers)
+        for method, path in (("post", "/yachts"), ("post", f"/yachts/{yacht_id}/documents")):
             with self.subTest(path=path):
                 self.assertEqual(getattr(self.client, method)(path, auth=crew).status_code, 403)
         self.assertEqual(self.client.get("/", auth=("crew", "wrong")).status_code, 401)

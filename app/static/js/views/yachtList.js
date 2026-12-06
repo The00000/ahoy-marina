@@ -7,9 +7,9 @@ import { el } from "./dom.js";
 /**
  * @param {HTMLElement} container
  * @param {Array<object>} yachts
- * @param {{ onStartChecklist: (yacht: object) => void, onViewRecords: (yacht: object) => void }} handlers
+ * @param {{ onStartChecklist: (yacht: object) => void }} handlers
  */
-export function renderYachtList(container, yachts, { onStartChecklist, onViewRecords }) {
+export function renderYachtList(container, yachts, { onStartChecklist }) {
   container.replaceChildren(
     el("div", "screen-title", [el("h1", "", "오늘 출항할 요트"), el("p", "", "요트를 고르고 출항 전 안전 점검을 시작하세요.")])
   );
@@ -26,17 +26,9 @@ export function renderYachtList(container, yachts, { onStartChecklist, onViewRec
   const list = el("ul", "yacht-list");
   for (const yacht of yachts) {
     const prepareBtn = el("button", "btn", "출항 준비");
+    prepareBtn.setAttribute("aria-label", `${yacht.name} 출항 준비`);
     prepareBtn.type = "button";
     prepareBtn.addEventListener("click", () => onStartChecklist(yacht));
-    const buttons = el("div", "yacht-actions", [prepareBtn]);
-
-    if (yacht.latest_departure) {
-      const recordBtn = el("button", "btn btn-ghost", "출항 기록");
-      recordBtn.type = "button";
-      recordBtn.addEventListener("click", () => onViewRecords(yacht));
-      buttons.append(recordBtn);
-    }
-
     list.append(
       el("li", "yacht-row", [
         el("div", "yacht-name", [
@@ -51,7 +43,7 @@ export function renderYachtList(container, yachts, { onStartChecklist, onViewRec
           el("dt", "", "오늘 출항"),
           el("dd", "", [el("strong", "figure", String(yacht.today_departures_count ?? 0)), "회"]),
         ]),
-        buttons,
+        prepareBtn,
       ])
     );
   }

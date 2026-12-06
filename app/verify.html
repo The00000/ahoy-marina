@@ -14,12 +14,12 @@
 <body class="site-public">
   <header class="masthead proof">
     <div class="bar">
-      <p class="wordmark"><strong>Ahoy Marina</strong><span>공개 확인</span></p>
-      <p class="who"><span>누구나 열람</span><strong>로그인 없음</strong></p>
+      <p class="wordmark"><strong>Ahoy Marina</strong><span>일반 사용자</span></p>
+      <p class="who"><span>로그인 없이</span><strong>누구나 열람</strong></p>
     </div>
     <nav class="gnb" aria-label="메뉴">
       <ul>
-        <li><a href="/check">기록 조회</a></li>
+        <li><a href="/check" aria-current="true">기록 조회</a></li>
       </ul>
     </nav>
   </header>
@@ -30,10 +30,17 @@
       <div class="screen-title"><h1>출항 안전 기록 확인</h1><p class="muted">기록을 불러오는 중이에요.</p></div>
     </div>
     <noscript><p class="status-banner">기록을 확인하려면 JavaScript를 켜 주세요.</p></noscript>
+    <p class="muted page-note">이 화면은 마리나 서버의 판정을 쓰지 않아요. 내 기기가 원본의 지문을 직접 계산하고, 누구나 볼 수 있는 Solana 공개 기록과 맞대어 봐요.</p>
   </main>
 
   <footer class="site-switch">
-    <p class="muted">이 화면은 마리나 서버의 판정을 쓰지 않아요. 내 기기가 원본의 지문을 직접 계산하고, 누구나 볼 수 있는 Solana 공개 기록과 맞대어 봐요.</p>
+    <nav aria-label="역할별 화면">
+      <ul>
+        <li><a href="/admin"><strong>마리나 관리자</strong><span>요트 등록과 서류 관리</span></a></li>
+        <li><a href="/"><strong>요트 대여업체</strong><span>출항 전 안전 점검</span></a></li>
+        <li><a href="/check" aria-current="true"><strong>일반 사용자</strong><span>로그인 없이 출항 기록 확인</span></a></li>
+      </ul>
+    </nav>
   </footer>
 
   <script type="module" src="/static/js/verify.js"></script>
