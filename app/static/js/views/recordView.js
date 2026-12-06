@@ -15,15 +15,16 @@ import { el, formatDateTime, hashCode } from "./dom.js";
  */
 export function renderRecordView(container, yacht, record, { onNewChecklist }) {
   const onChain = Boolean(record.tx_signature);
-  const facts = [fact("요트", yacht.name), fact("승선 인원", `${record.passenger_count}명`)];
+  const facts = [fact("승선 인원", `${record.passenger_count}명`)];
   // 예전 기록에만 점검자 이름이 남아 있어요. 새 기록은 개인정보를 받지 않아요.
   if (record.inspector_name) facts.push(fact("점검자", record.inspector_name));
 
   const sheet = el("section", `sheet crop ${onChain ? "ok" : "warn"}`, [
     el("div", "sheet-head", [
-      el("h1", "", "출항 기록"),
-      el("p", "sheet-state", onChain ? "체인에 기록됨" : "체인 미기록, 마리나 DB에만 저장"),
+      el("p", "", `${yacht.vessel_number} 출항 전 안전조치 기록`),
+      el("p", "sheet-state", onChain ? "체인에 기록됨" : "체인 미기록"),
     ]),
+    el("h1", "", yacht.name),
     el("time", "figure sheet-time", formatDateTime(record.created_at)),
     el("dl", "facts", facts),
     el("div", "sheet-hash", [el("p", "", "기록의 지문(SHA-256)"), hashCode(record.sha256)]),
@@ -36,8 +37,8 @@ export function renderRecordView(container, yacht, record, { onNewChecklist }) {
     const qr = el("img", "share-qr");
     qr.src = `${verifyPath}/qr.svg`;
     qr.alt = "공개 확인 페이지 QR 코드";
-    qr.width = 160;
-    qr.height = 160;
+    qr.width = 240;
+    qr.height = 240;
     const open = el("a", "btn btn-primary", "공개 확인 페이지 열기");
     open.href = verifyPath;
     open.target = "_blank";
@@ -49,9 +50,8 @@ export function renderRecordView(container, yacht, record, { onNewChecklist }) {
     share.append(
       qr,
       el("div", "share-text", [
-        el("h2", "", "손님·해경·보험사에게 보여 주기"),
-        el("p", "", "QR을 찍거나 링크를 열면 로그인 없이 이 기록이 바뀌지 않았는지 직접 확인해요."),
-        el("code", "share-url", `${location.origin}${verifyPath}`),
+        el("h2", "", "손님에게 보여 주세요"),
+        el("p", "", "QR을 찍으면 로그인 없이 이 기록이 바뀌지 않았는지 확인할 수 있어요. 해경이나 보험사에는 링크를 보내면 돼요."),
         el("div", "record-actions", [open, copyButton(`${location.origin}${verifyPath}`), explorer]),
       ])
     );

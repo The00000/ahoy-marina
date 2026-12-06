@@ -73,28 +73,31 @@ async function renderDetail(yachtId) {
 
   document.getElementById("detail-token").replaceChildren(...(yacht.mint_address
     ? [
-      el("p", "", [el("strong", "", "요트 토큰 발행됨"), " 등록할 때 이 요트 몫으로 1개만 발행했어요. 체인에는 요트 ID만 있고 이름은 없어요."]),
+      el("p", "", [el("strong", "badge-ok", "토큰 발행됨"), "이 요트 몫으로 1개만 발행했어요. 체인에는 요트 ID만 있고 이름은 없어요."]),
       externalLink("Solana 탐색기에서 토큰 보기", `https://explorer.solana.com/address/${encodeURIComponent(yacht.mint_address)}?cluster=devnet`),
     ]
-    : [el("p", "", [el("strong", "", "요트 토큰 미발행"), " 등록할 때 체인 발행에 실패했어요. 지갑과 네트워크 설정을 확인해 주세요."])]));
+    : [el("p", "", [el("strong", "badge-warn", "토큰 미발행"), "등록할 때 체인 발행에 실패했어요. 지갑과 네트워크 설정을 확인해 주세요."])]));
 
   const docs = yacht.documents || [];
   document.getElementById("documents").replaceChildren(...(docs.length
     ? [...docs].reverse().map((doc) => {
-      const hash = el("code", "", shortHash(doc.sha256));
+      const hash = el("code", "badge", shortHash(doc.sha256));
       hash.title = doc.sha256;
-      return el("li", "", [el("span", "", [el("strong", "", doc.kind), ` ${formatDateTime(doc.created_at)}`]), hash]);
+      return el("li", "", [el("div", "", [el("strong", "", doc.kind), el("span", "", formatDateTime(doc.created_at)), hash])]);
     })
     : [el("li", "muted", "올린 서류가 없어요.")]));
 
   const departures = yacht.departures || [];
   document.getElementById("departures").replaceChildren(...(departures.length
-    ? departures.map((dep) => el("li", "", [
-      el("span", "", `${formatDateTime(dep.created_at)}, ${dep.passenger_count}명`),
-      dep.tx_signature
-        ? externalLink("공개 확인", `/verify/${encodeURIComponent(dep.id)}`)
-        : el("span", "badge badge-warn", "체인 미기록"),
-    ]))
+    ? departures.map((dep) => {
+      const link = externalLink("", `/verify/${encodeURIComponent(dep.id)}`);
+      link.append(
+        el("strong", "", formatDateTime(dep.created_at)),
+        el("span", "", `${dep.passenger_count}명 승선`),
+        el("span", `badge ${dep.tx_signature ? "badge-ok" : "badge-warn"}`, dep.tx_signature ? "체인 기록됨" : "체인 미기록"),
+      );
+      return el("li", "", [link]);
+    })
     : [el("li", "muted", "아직 출항 기록이 없어요.")]));
 }
 

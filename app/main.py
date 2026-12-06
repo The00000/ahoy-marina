@@ -43,7 +43,7 @@ from chain import create_yacht_token, record_hash
 # 로그인 없이 볼 수 있는 경로(GET 만): 공개 조회·확인 페이지, 그 페이지가 읽는 원본과 목록, QR, 정적 파일.
 # 쓰기와 업체·관리자 화면은 계속 Basic Auth 로 잠급니다.
 PUBLIC_PATH = re.compile(
-    r"^/(static/.+|check|verify/[0-9a-f]{32}(/qr\.svg)?|public/departures(/[0-9a-f]{32})?)$"
+    r"^/(assets/.+|check|verify/[0-9a-f]{32}(/qr\.svg)?|public/departures(/[0-9a-f]{32})?)$"
 )
 # 관리자 계정만 하는 일: 관리자 화면, 요트 등록, 서류 업로드. 대여업체 계정은 현장 앱(출항 점검)만 씁니다.
 ADMIN_WRITE_PATH = re.compile(r"^/yachts(/[^/]+/documents)?$")
@@ -169,7 +169,8 @@ def create_app(
     app.state.data_dir = data_dir
     static_dir = Path(__file__).with_name("static")
     if static_dir.is_dir():
-        app.mount("/static", StaticFiles(directory=static_dir), name="static")
+        # 주소가 /static 이 아닌 이유: 캐시 지시 없이 배포했던 예전 /static 파일이 브라우저에 남아 있어요.
+        app.mount("/assets", StaticFiles(directory=static_dir), name="assets")
 
     @app.middleware("http")
     async def require_basic_auth(request: Request, call_next):
@@ -201,6 +202,13 @@ def create_app(
         else:
             return login_required()
         return await call_next(request)
+
+    @app.middleware("http")
+    async def revalidate_cache(request: Request, call_next):
+        """배포 뒤 새 HTML 과 예전 JS·CSS 가 섞이지 않게, 쓰기 전에 항상 최신인지 묻게 합니다 (그대로면 304)."""
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
     @app.get("/", response_class=HTMLResponse)
     def homepage() -> str:

@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hedvig+Letters+Serif:opsz@12..24&family=Noto+Serif+KR:wght@600&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="static/css/main.css">
+  <link rel="stylesheet" href="/assets/css/main.css">
 </head>
 <body class="site-admin">
   <header class="masthead band">
@@ -55,13 +55,13 @@
       <div class="admin-grid detail-grid">
         <section class="panel">
           <h2>서류</h2>
-          <p class="muted">파일은 마리나 서버에 저장하고, 체인에는 파일의 지문(해시)만 기록해요.</p>
+          <p class="muted">파일은 마리나 서버에 저장하고, 체인에는 지문만 남겨요.</p>
           <a id="upload-link" class="btn" href="#/">서류 올리기</a>
           <ul id="documents" class="history-list doc-list"></ul>
         </section>
         <section class="panel">
           <h2>출항 기록</h2>
-          <p class="muted">대여업체가 현장 앱에서 저장한 출항 전 점검이에요. 공개 확인은 로그인 없이 누구나 열 수 있어요.</p>
+          <p class="muted">대여업체가 저장한 점검이에요. 누르면 공개 확인 페이지가 열려요.</p>
           <ul id="departures" class="history-list"></ul>
         </section>
       </div>
@@ -81,7 +81,7 @@
         <label class="field">파일
           <input name="file" type="file" required>
         </label>
-        <p class="muted">파일은 마리나 서버에 저장하고, 체인에는 파일의 지문(해시)만 기록해요.</p>
+        <p class="muted">파일은 마리나 서버에 저장하고, 체인에는 지문만 남겨요.</p>
         <button class="btn btn-primary" type="submit">서류 올리기</button>
       </form>
     </section>
@@ -97,6 +97,6 @@
     </nav>
   </footer>
 
-  <script type="module" src="/static/js/admin.js"></script>
+  <script type="module" src="/assets/js/admin.js"></script>
 </body>
 </html>

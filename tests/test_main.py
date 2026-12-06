@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import sqlite3
+import re
 import tempfile
 import unittest
 from contextlib import closing
@@ -239,7 +240,7 @@ class YachtApiTests(unittest.TestCase):
                 patch("app.main.segno.make", wraps=__import__("segno").make) as make:
             self.client.get(f"/verify/{dep['id']}/qr.svg")
         self.assertEqual(make.call_args.args[0], f"https://marina.example/verify/{dep['id']}")
-        self.assertEqual(self.client.get("/static/css/main.css").status_code, 200)
+        self.assertEqual(self.client.get("/assets/css/main.css").status_code, 200)
 
         for method, path in (
             ("get", "/"), ("get", "/admin"), ("get", "/yachts"), ("get", "/me"),
@@ -336,10 +337,23 @@ class YachtApiTests(unittest.TestCase):
 
     def test_static_assets_are_served_with_auth(self):
         """정적 JS/CSS 자산이 Basic 인증 후 정상 서빙됩니다."""
-        css = self.client.get("/static/css/main.css")
-        js = self.client.get("/static/js/app.js")
+        css = self.client.get("/assets/css/main.css")
+        js = self.client.get("/assets/js/app.js")
         self.assertEqual(css.status_code, 200)
         self.assertEqual(js.status_code, 200)
+
+    def test_browser_revalidates_pages_and_assets(self):
+        """배포 뒤 예전 JS·CSS 가 새 HTML 과 섞이지 않도록 모두 no-cache 이고, 링크된 파일이 실제로 있습니다."""
+        for page in ("/", "/admin", "/check", f"/verify/{'0' * 32}"):
+            response = self.client.get(page)
+            self.assertEqual(response.headers["cache-control"], "no-cache")
+            assets = re.findall(r'(?:href|src)="(/assets/[^"]+)"', response.text)
+            self.assertEqual(len(assets), 2, page)
+            for path in assets:
+                asset = self.client.get(path)
+                self.assertEqual((asset.status_code, asset.headers["cache-control"]), (200, "no-cache"))
+                again = self.client.get(path, headers={"If-None-Match": asset.headers["etag"]})
+                self.assertEqual(again.status_code, 304)
 
 
 class BasicAuthTests(unittest.TestCase):
