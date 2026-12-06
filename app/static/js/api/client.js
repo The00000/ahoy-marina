@@ -1,0 +1,77 @@
+/**
+ * 프런트엔드 ↔ 백엔드 API 어댑터.
+ *
+ * 현재는 ``USE_MOCK = true`` 로 동작하며, 나중에 DB/FastAPI 엔드포인트가 준비되면
+ * ``USE_MOCK = false`` 로 바꾸면 아래 HTTP 호출 경로가 그대로 연결됩니다.
+ *
+ * 필요한 백엔드 엔드포인트 계약:
+ *   - GET  /yachts                     → 요트 목록 + today_departures_count
+ *   - POST /yachts                     → 요트 등록 (기존 구현됨)
+ *   - GET  /yachts/{id}                → 요트 정보 + documents + departures (확장)
+ *   - POST /yachts/{id}/documents      → 서류 업로드 (기존 구현됨)
+ *   - POST /yachts/{id}/departures     → 출항 체크리스트 저장 + record_hash() + tx_signature 반환
+ */
+
+import {
+  mockCreateDeparture,
+  mockGetYachtHistory,
+  mockListYachts,
+  mockRegisterYacht,
+  mockUploadDocument,
+  resetMockDb,
+} from "./mock.js";
+
+export const USE_MOCK = true;
+
+async function requestJson(url, options = {}) {
+  const response = await fetch(url, options);
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.detail || `요청 실패 (${response.status})`);
+  }
+  return data;
+}
+
+export async function listYachts() {
+  if (USE_MOCK) return mockListYachts();
+  return requestJson("/yachts");
+}
+
+export async function getYachtHistory(yachtId) {
+  if (USE_MOCK) return mockGetYachtHistory(yachtId);
+  return requestJson(`/yachts/${encodeURIComponent(yachtId)}`);
+}
+
+export async function registerYacht(payload) {
+  if (USE_MOCK) return mockRegisterYacht(payload);
+  return requestJson("/yachts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function uploadDocument(yachtId, kind, file) {
+  if (USE_MOCK) return mockUploadDocument(yachtId, kind, file);
+  const body = new FormData();
+  body.append("kind", kind);
+  body.append("file", file);
+  return requestJson(`/yachts/${encodeURIComponent(yachtId)}/documents`, {
+    method: "POST",
+    body,
+  });
+}
+
+export async function createDeparture(yachtId, payload, options = {}) {
+  if (USE_MOCK) return mockCreateDeparture(yachtId, payload, options);
+  return requestJson(`/yachts/${encodeURIComponent(yachtId)}/departures`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function resetDemoData() {
+  if (!USE_MOCK) return null;
+  return resetMockDb();
+}

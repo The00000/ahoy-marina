@@ -4,166 +4,87 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Ahoy Marina</title>
-  <style>
-    body { max-width: 760px; margin: 2rem auto; padding: 0 1rem; font: 16px/1.5 system-ui, sans-serif; color: #17212b; }
-    section { margin: 1.5rem 0; padding: 1rem; border: 1px solid #ccd4dc; border-radius: 8px; }
-    label { display: block; margin: .7rem 0; }
-    input, select, button { box-sizing: border-box; max-width: 100%; padding: .5rem; }
-    input[type="text"], input[type="file"], select { width: 100%; }
-    button { cursor: pointer; }
-    #status { white-space: pre-wrap; }
-    li { overflow-wrap: anywhere; }
-  </style>
+  <link rel="stylesheet" href="./static/css/main.css">
 </head>
 <body>
-  <h1>Ahoy Marina</h1>
-  <p>요트 등록과 서류 이력을 관리합니다.</p>
-  <p id="status" role="status" aria-live="polite"></p>
+  <main class="container">
+    <header class="topbar">
+      <div class="brand">
+        <h1>⛵ Ahoy Marina</h1>
+        <p>요트 출항 전 안전 체크리스트 및 온체인 해시 기록</p>
+      </div>
+      <div class="topbar-actions">
+        <span id="mode-badge" class="mode-badge">MOCK 모드</span>
+        <button id="reset-demo-btn" class="btn-sm" type="button">데모 초기화</button>
+      </div>
+    </header>
 
-  <section>
-    <h2>요트 등록</h2>
-    <form id="yacht-form">
-      <label>요트 이름 <input name="name" type="text" maxlength="200" required></label>
-      <label>선박번호 <input name="vessel_number" type="text" maxlength="100" required></label>
-      <label>소유주 이름 <input name="owner_name" type="text" maxlength="200" required></label>
-      <button type="submit">등록</button>
-    </form>
-  </section>
+    <nav class="tabs" aria-label="화면 전환">
+      <button id="tab-departure" class="tab-btn active" type="button">출항 체크리스트</button>
+      <button id="tab-legacy" class="tab-btn" type="button">요트 등록 · 서류 관리</button>
+    </nav>
 
-  <section>
-    <h2>서류 업로드</h2>
-    <form id="document-form">
-      <label>요트 ID <input id="document-yacht-id" name="yacht_id" type="text" required></label>
-      <label>종류
-        <select name="kind" required>
-          <option value="등록증">등록증</option>
-          <option value="정비">정비</option>
-          <option value="보험">보험</option>
-        </select>
-      </label>
-      <label>파일 <input name="file" type="file" required></label>
-      <button type="submit">서류 업로드</button>
-    </form>
-  </section>
+    <p id="status" class="status-banner" role="status" aria-live="polite"></p>
 
-  <section>
-    <h2>이력 조회</h2>
-    <label>요트 ID <input id="history-yacht-id" type="text" required></label>
-    <button id="load-history" type="button">조회</button>
-    <div id="history" aria-live="polite"></div>
-  </section>
+    <!-- 메인 3단계 출항 워크플로우 -->
+    <section id="departure-pane">
+      <div class="stepper" role="tablist" aria-label="출항 절차">
+        <button id="step-pill-1" class="step-pill active" type="button">① 요트 목록</button>
+        <button id="step-pill-2" class="step-pill" type="button" disabled>② 출항 전 체크리스트</button>
+        <button id="step-pill-3" class="step-pill" type="button" disabled>③ 기록 확인</button>
+      </div>
+      <div id="step-content" aria-live="polite"></div>
+    </section>
 
-  <script>
-    // 화면 동작 3가지. 모두 fetch 로 app/main.py 의 API 를 부릅니다.
-    //   요트 등록 폼   → POST /yachts                 (register_yacht)
-    //   서류 업로드 폼 → POST /yachts/{id}/documents  (upload_document)
-    //   조회 버튼      → GET  /yachts/{id}            (yacht_history) → loadHistory()
-    const statusBox = document.getElementById("status");
-    /**
-     * 오류 메시지를 상단 상태 영역에 보여줍니다.
-     *
-     * @param {Error|*} error - Error 객체 또는 문자열로 바꿀 수 있는 값
-     */
-    const showError = (error) => { statusBox.textContent = error.message || String(error); };
+    <!-- 기존 요트 등록 / 서류 업로드 / 이력 조회 (호환 유지) -->
+    <section id="legacy-pane" class="legacy-grid hidden">
+      <section class="panel">
+        <h2>요트 등록</h2>
+        <form id="yacht-form" class="legacy-form">
+          <label class="field-label">요트 이름
+            <input name="name" type="text" maxlength="200" required placeholder="예: ABC호">
+          </label>
+          <label class="field-label">선박번호
+            <input name="vessel_number" type="text" maxlength="100" required placeholder="예: BS-2041">
+          </label>
+          <label class="field-label">소유주 이름
+            <input name="owner_name" type="text" maxlength="200" required placeholder="예: 김선장">
+          </label>
+          <div><button class="btn-primary" type="submit">등록</button></div>
+        </form>
+      </section>
 
-    /**
-     * 요트 등록 폼 제출 처리.
-     * 폼 값을 JSON 으로 보내고, 받은 요트 ID 를 아래 두 칸에 자동으로 채운 뒤 이력을 불러옵니다.
-     *
-     * @param {SubmitEvent} event - 폼 제출 이벤트 (페이지 새로고침은 막습니다)
-     */
-    document.getElementById("yacht-form").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const form = new FormData(event.currentTarget);
-      const payload = Object.fromEntries(form.entries());
-      try {
-        const response = await fetch("/yachts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
-        });
-        const yacht = await response.json();
-        if (!response.ok) throw new Error(yacht.detail || "요트 등록에 실패했습니다.");
-        document.getElementById("document-yacht-id").value = yacht.id;
-        document.getElementById("history-yacht-id").value = yacht.id;
-        statusBox.textContent = `등록 완료 · 요트 ID: ${yacht.id}`;
-        await loadHistory();
-      } catch (error) { showError(error); }
-    });
+      <section class="panel">
+        <h2>서류 업로드</h2>
+        <form id="document-form" class="legacy-form">
+          <label class="field-label">요트 ID
+            <input id="document-yacht-id" name="yacht_id" type="text" required placeholder="예: yacht-abc-001">
+          </label>
+          <label class="field-label">종류
+            <select name="kind" required>
+              <option value="등록증">등록증</option>
+              <option value="정비">정비</option>
+              <option value="보험">보험</option>
+            </select>
+          </label>
+          <label class="field-label">파일
+            <input name="file" type="file" required>
+          </label>
+          <div><button class="btn-primary" type="submit">서류 업로드</button></div>
+        </form>
+      </section>
 
-    /**
-     * 서류 업로드 폼 제출 처리.
-     * 종류 + 파일을 multipart 로 보내고, 서버가 계산한 SHA-256 을 표시한 뒤 이력을 불러옵니다.
-     *
-     * @param {SubmitEvent} event - 폼 제출 이벤트 (페이지 새로고침은 막습니다)
-     */
-    document.getElementById("document-form").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const form = event.currentTarget;
-      const yachtId = form.elements.yacht_id.value.trim();
-      const payload = new FormData();
-      payload.append("kind", form.elements.kind.value);
-      payload.append("file", form.elements.file.files[0]);
-      try {
-        const response = await fetch(`/yachts/${encodeURIComponent(yachtId)}/documents`, {
-          method: "POST", body: payload
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.detail || "서류 업로드에 실패했습니다.");
-        statusBox.textContent = `업로드 완료 · SHA-256: ${result.sha256}`;
-        document.getElementById("history-yacht-id").value = yachtId;
-        await loadHistory();
-      } catch (error) { showError(error); }
-    });
+      <section class="panel">
+        <h2>이력 조회</h2>
+        <div class="action-row" style="margin-bottom: 0.75rem;">
+          <input id="history-yacht-id" type="text" required placeholder="요트 ID (예: yacht-abc-001)" style="flex: 1;">
+          <button id="load-history" data-action="loadHistory" type="button">조회</button>
+        </div>
+        <div id="history" aria-live="polite"></div>
+      </section>
+    </section>
+  </main>
 
-    /**
-     * 이력 조회: 요트 정보, 토큰 주소(익스플로러 링크), 서류 목록을 화면에 그립니다.
-     * 요트 ID 칸이 비어 있으면 아무것도 하지 않습니다.
-     * textContent 만 써서 사용자가 넣은 글자가 HTML 로 실행되지 않게 합니다(XSS 방지).
-     *
-     * @returns {Promise<void>} 실패해도 reject 하지 않고 showError 로 표시합니다.
-     */
-    async function loadHistory() {
-      const yachtId = document.getElementById("history-yacht-id").value.trim();
-      if (!yachtId) return;
-      try {
-        const response = await fetch(`/yachts/${encodeURIComponent(yachtId)}`);
-        const yacht = await response.json();
-        if (!response.ok) throw new Error(yacht.detail || "이력 조회에 실패했습니다.");
-        const history = document.getElementById("history");
-        history.replaceChildren();
-        const heading = document.createElement("h3");
-        heading.textContent = `${yacht.name} · ${yacht.vessel_number} · ${yacht.owner_name}`;
-        history.append(heading);
-        const token = document.createElement("p");
-        if (yacht.mint_address) {
-          const link = document.createElement("a");
-          link.href = `https://explorer.solana.com/address/${encodeURIComponent(yacht.mint_address)}?cluster=devnet`;
-          link.target = "_blank";
-          link.rel = "noopener";
-          link.textContent = yacht.mint_address;
-          token.append("요트 토큰: ", link);
-        } else {
-          token.textContent = "요트 토큰: 아직 발행되지 않음";
-        }
-        history.append(token);
-        const list = document.createElement("ul");
-        for (const item of yacht.documents) {
-          const entry = document.createElement("li");
-          entry.textContent = `${item.kind} · ${item.sha256} · ${item.created_at}`;
-          list.append(entry);
-        }
-        if (!yacht.documents.length) {
-          const empty = document.createElement("li");
-          empty.textContent = "등록된 서류가 없습니다.";
-          list.append(empty);
-        }
-        history.append(list);
-        statusBox.textContent = "이력을 불러왔습니다.";
-      } catch (error) { showError(error); }
-    }
-
-    document.getElementById("load-history").addEventListener("click", loadHistory);
-  </script>
+  <script type="module" src="./static/js/app.js"></script>
 </body>
 </html>
