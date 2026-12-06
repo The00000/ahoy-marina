@@ -2,7 +2,7 @@
  * ② 출항 전 체크리스트 화면.
  *
  * 4개 항목(승선신고서 인원, 신분증, 구명조끼, 안전·기상 안내)이 모두 체크돼야
- * [출항 기록 저장] 버튼이 켜집니다. 점검자는 로그인한 사용자입니다.
+ * [출항 기록 저장] 버튼이 켜집니다. 개인정보는 받지 않습니다.
  */
 
 import { el } from "./dom.js";
@@ -17,10 +17,9 @@ const ITEMS = [
 /**
  * @param {HTMLElement} container
  * @param {object} yacht
- * @param {string} inspectorName - 로그인한 사용자 (점검자)
  * @param {{ onBack: () => void, onSubmitChecklist: (payload: object) => Promise<void> }} handlers
  */
-export function renderChecklist(container, yacht, inspectorName, { onBack, onSubmitChecklist }) {
+export function renderChecklist(container, yacht, { onBack, onSubmitChecklist }) {
   let passengers = 5;
   const checkboxes = {};
 
@@ -46,6 +45,7 @@ export function renderChecklist(container, yacht, inspectorName, { onBack, onSub
     progressBar.classList.toggle("complete", done === ITEMS.length);
     progressCount.textContent = `${done} / ${ITEMS.length}`;
     submitBtn.disabled = done !== ITEMS.length;
+    submitBtn.textContent = submitBtn.disabled ? `${ITEMS.length - done}개 더 체크하면 저장할 수 있어요` : submitLabel;
   }
 
   const counterOut = el("output", "", `${passengers}명`);
@@ -75,7 +75,7 @@ export function renderChecklist(container, yacht, inspectorName, { onBack, onSub
     ]);
     const row = el("div", "check-row", [label]);
     if (item.name === "manifest_checked") {
-      const counter = el("div", "counter", [counterButton("−", -1), counterOut, counterButton("+", 1)]);
+      const counter = el("div", "counter", [el("span", "counter-label", "승선 인원"), counterButton("−", -1), counterOut, counterButton("+", 1)]);
       counter.setAttribute("role", "group");
       counter.setAttribute("aria-label", "승선 인원");
       row.append(counter);
@@ -86,7 +86,7 @@ export function renderChecklist(container, yacht, inspectorName, { onBack, onSub
   form.append(
     checks,
     el("div", "checklist-action", [
-      el("p", "privacy-note", "승객 정보는 마리나 DB에만 저장되고 체인에는 해시(지문)만 올라가요."),
+      el("p", "privacy-note", "이름 같은 개인정보는 받지 않아요. 인원과 점검 결과만 저장하고, 체인에는 지문(해시)만 올라가요."),
       submitBtn,
     ])
   );
@@ -99,7 +99,6 @@ export function renderChecklist(container, yacht, inspectorName, { onBack, onSub
     submitBtn.setAttribute("aria-busy", "true");
     try {
       await onSubmitChecklist({
-        inspector_name: inspectorName,
         passenger_count: passengers,
         checks: Object.fromEntries(ITEMS.map((item) => [item.name, checkboxes[item.name].checked])),
       });
@@ -118,8 +117,7 @@ export function renderChecklist(container, yacht, inspectorName, { onBack, onSub
         el("h1", "", `${yacht.name} 출항 전 점검`),
         el("p", "yacht-meta", [
           el("span", "", yacht.vessel_number),
-          el("span", "", yacht.mint_address ? "토큰 발행" : "토큰 미발행"),
-          el("span", "", `점검자 ${inspectorName}`),
+          el("span", "", yacht.mint_address ? "토큰 발행됨" : "토큰 미발행"),
         ]),
       ]),
       progress,

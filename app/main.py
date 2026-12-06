@@ -19,6 +19,7 @@ app/ 의 역할 분담:
 """
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -28,13 +29,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
+
+import segno
 
 from app import auth, storage
 # app/ 이 아는 chain 함수는 이 두 개뿐 (chain/__init__.py)
 from chain import create_yacht_token, read_recorded_hash, record_hash
+
+# 로그인 없이 볼 수 있는 경로: 공개 확인 페이지, 그 페이지가 읽는 원본, QR, 정적 파일.
+# 쓰기와 직원·관리자 화면은 계속 Basic Auth 로 잠급니다.
+PUBLIC_PATH = re.compile(r"^/(static/.+|verify/[0-9a-f]{32}(/qr\.svg)?|public/departures/[0-9a-f]{32})$")
 
 # 업로드 파일 최대 크기: 10 MiB
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -84,27 +91,13 @@ class YachtCreate(BaseModel):
 
 
 class DepartureCreate(BaseModel):
-    """출항 전 체크리스트(``POST /yachts/{yacht_id}/departures``) 요청 스키마."""
+    """출항 전 체크리스트(``POST /yachts/{yacht_id}/departures``) 요청 스키마.
 
-    inspector_name: str = Field(default="", max_length=100)
+    개인정보(점검자·승객 이름)는 받지 않습니다. 모르는 필드는 무시됩니다.
+    """
+
     passenger_count: int = Field(ge=1, le=200)
     checks: dict[str, bool] = Field(min_length=1)
-    manifest_file_name: str | None = Field(default=None, max_length=255)
-    manifest_file_sha256: str | None = Field(default=None)
-
-    @field_validator("inspector_name")
-    @classmethod
-    def clean_inspector_name(cls, value: str) -> str:
-        return value.strip()
-
-    @field_validator("manifest_file_sha256")
-    @classmethod
-    def validate_optional_sha256(cls, value: str | None) -> str | None:
-        if value is None or value == "":
-            return None
-        if not re.fullmatch(r"[0-9a-fA-F]{64}", value):
-            raise ValueError("SHA-256 해시 형식이 올바르지 않습니다.")
-        return value.lower()
 
 
 def now_utc() -> str:
@@ -165,6 +158,8 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
             인증 성공이면 원래 API 의 응답. 실패면 401 + ``WWW-Authenticate`` 헤더
             (브라우저가 로그인 창을 띄웁니다).
         """
+        if request.method == "GET" and PUBLIC_PATH.match(request.url.path):
+            return await call_next(request)
         username, password = getattr(app.state, "basic_auth", (None, None))
         authorization = request.headers.get("authorization", "")
         if not auth.is_authorized(authorization, username, password):
@@ -187,6 +182,38 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
     def admin_page() -> str:
         """``GET /admin`` : 마리나 관리자 사이트(``app/admin.html``)를 돌려줍니다."""
         return Path(__file__).with_name("admin.html").read_text(encoding="utf-8")
+
+    @app.get("/verify/{departure_id}", response_class=HTMLResponse)
+    def verify_page(departure_id: str) -> str:
+        """``GET /verify/{id}`` : 공개 확인 페이지. 로그인 없이 열리고, 검증은 브라우저가 합니다."""
+        return Path(__file__).with_name("verify.html").read_text(encoding="utf-8")
+
+    @app.get("/verify/{departure_id}/qr.svg")
+    def verify_qr(departure_id: str, request: Request) -> Response:
+        """``GET /verify/{id}/qr.svg`` : 공개 확인 페이지 주소를 담은 QR 코드(SVG)."""
+        url = str(request.url_for("verify_page", departure_id=departure_id))
+        buffer = io.BytesIO()
+        segno.make(url, error="m").save(buffer, kind="svg", scale=6, border=2, dark="#0d1b2a", xmldecl=False)
+        return Response(buffer.getvalue(), media_type="image/svg+xml")
+
+    @app.get("/public/departures/{departure_id}")
+    def public_departure(departure_id: str) -> dict:
+        """``GET /public/departures/{id}`` : 공개 확인용 원본.
+
+        판정에 필요한 원본 JSON 과 체인 서명만 줍니다. 해시 계산과 체인 조회는 보는
+        사람의 브라우저가 직접 하므로, 이 서버를 믿지 않아도 됩니다.
+        """
+        departure = storage.find_departure(data_dir, departure_id)
+        if departure is None:
+            raise HTTPException(status_code=404, detail="출항 기록을 찾을 수 없습니다.")
+        yacht = storage.find_yacht_history(data_dir, departure["yacht_id"])
+        return {
+            "id": departure["id"],
+            "yacht_name": yacht["name"],
+            "vessel_number": yacht["vessel_number"],
+            "canonical_json": departure["canonical_json"],
+            "tx_signature": departure["tx_signature"],
+        }
 
     @app.get("/me")
     def me() -> dict:
@@ -367,11 +394,8 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
         canonical_obj = {
             "schema": "ahoy:departure:v1",
             "yacht_id": yacht_id,
-            "inspector_name": payload.inspector_name,
             "passenger_count": payload.passenger_count,
             "checks": payload.checks,
-            "manifest_file_name": payload.manifest_file_name,
-            "manifest_file_sha256": payload.manifest_file_sha256,
             "created_at": created_at,
         }
         canonical_json = json.dumps(canonical_obj, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
@@ -381,11 +405,11 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
             data_dir=data_dir,
             departure_id=departure_id,
             yacht_id=yacht_id,
-            inspector_name=payload.inspector_name,
+            inspector_name="",
             passenger_count=payload.passenger_count,
             checks_json=checks_json,
-            manifest_file_name=payload.manifest_file_name,
-            manifest_file_sha256=payload.manifest_file_sha256,
+            manifest_file_name=None,
+            manifest_file_sha256=None,
             canonical_json=canonical_json,
             sha256=digest,
             created_at=created_at,
@@ -398,11 +422,8 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
         return {
             "id": departure_id,
             "yacht_id": yacht_id,
-            "inspector_name": payload.inspector_name,
             "passenger_count": payload.passenger_count,
             "checks": payload.checks,
-            "manifest_file_name": payload.manifest_file_name,
-            "manifest_file_sha256": payload.manifest_file_sha256,
             "canonical_json": canonical_json,
             "sha256": digest,
             "tx_signature": tx_signature,

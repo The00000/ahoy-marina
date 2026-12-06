@@ -5,6 +5,7 @@
 
 import base64
 import hashlib
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from app import storage
 from app.main import MAX_UPLOAD_BYTES, create_app
 
 
@@ -179,6 +181,51 @@ class YachtApiTests(unittest.TestCase):
                 f"/yachts/{yacht_id}/departures",
                 json={"inspector_name": "김선장", "passenger_count": 5, "checks": {"신분증": True}},
             ).json()
+
+    def test_public_verify_is_open_but_writes_stay_locked(self):
+        """공개 확인 페이지·원본·QR 은 로그인 없이 열리고, 나머지는 계속 잠겨 있습니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        dep = self.create_departure(yacht_id)
+        self.client.auth = None
+
+        page = self.client.get(f"/verify/{dep['id']}")
+        self.assertEqual(page.status_code, 200)
+        public = self.client.get(f"/public/departures/{dep['id']}")
+        self.assertEqual(public.status_code, 200)
+        self.assertEqual(public.json()["canonical_json"], dep["canonical_json"])
+        self.assertEqual(public.json()["yacht_name"], "Sea Star")
+        qr = self.client.get(f"/verify/{dep['id']}/qr.svg")
+        self.assertEqual(qr.status_code, 200)
+        self.assertEqual(qr.headers["content-type"], "image/svg+xml")
+        self.assertEqual(self.client.get("/static/css/main.css").status_code, 200)
+
+        for method, path in (
+            ("get", "/"), ("get", "/admin"), ("get", "/yachts"), ("get", "/me"),
+            ("get", f"/departures/{dep['id']}/verify"), ("get", "/verify/not-a-hex-id"),
+            ("post", f"/yachts/{yacht_id}/departures"),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(getattr(self.client, method)(path).status_code, 401)
+
+    def test_departure_does_not_keep_personal_data(self):
+        """점검자 이름을 보내도 저장·해시하지 않습니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        dep = self.create_departure(yacht_id)
+        self.assertNotIn("inspector_name", dep["canonical_json"])
+        self.assertNotIn("김선장", dep["canonical_json"])
+        saved = self.client.get(f"/yachts/{yacht_id}/departures").json()[0]
+        self.assertEqual(saved["inspector_name"], "")
+        public = self.client.get(f"/public/departures/{dep['id']}").json()
+        self.assertNotIn("김선장", json.dumps(public, ensure_ascii=False))
+
+    def test_today_count_uses_korean_date(self):
+        """UTC 로는 전날인 한국 시간 새벽 출항도 그날로 셉니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        with patch("app.main.record_hash", return_value=None), \
+                patch("app.main.now_utc", return_value="2026-12-05T16:30:00+00:00"):
+            self.client.post(f"/yachts/{yacht_id}/departures", json={"passenger_count": 2, "checks": {"a": True}})
+        self.assertEqual(storage.list_yachts(self.data_dir, today="2026-12-06")[0]["today_departures_count"], 1)
+        self.assertEqual(storage.list_yachts(self.data_dir, today="2026-12-05")[0]["today_departures_count"], 0)
 
     def test_verify_compares_db_original_with_chain_hash(self):
         """대조는 DB 원본 재계산 해시를 체인 Memo 해시와 비교합니다."""

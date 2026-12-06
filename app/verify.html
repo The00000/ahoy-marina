@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="요트 출항 전 안전조치 기록이 나중에 바뀌지 않았는지 직접 확인하세요.">
+  <meta name="robots" content="noindex">
+  <title>출항 안전 기록 확인 Ahoy Marina</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hedvig+Letters+Serif:opsz@12..24&family=Noto+Serif+KR:wght@600&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/static/css/main.css">
+</head>
+<body class="site-public">
+  <header class="masthead proof">
+    <div class="bar">
+      <p class="wordmark"><strong>Ahoy Marina</strong><span>출항 안전 기록 확인</span></p>
+      <p class="who"><span>누구나 열람</span><strong>로그인 없음</strong></p>
+    </div>
+  </header>
+
+  <main class="page">
+    <p id="status" class="status-banner" role="status" aria-live="polite"></p>
+    <div id="record" aria-live="polite">
+      <div class="screen-title"><h1>출항 안전 기록 확인</h1><p class="muted">기록을 불러오는 중이에요.</p></div>
+    </div>
+    <noscript><p class="status-banner">기록을 확인하려면 JavaScript를 켜 주세요.</p></noscript>
+  </main>
+
+  <footer class="site-switch">
+    <p class="muted">이 화면은 마리나 서버의 판정을 쓰지 않아요. 내 기기가 원본의 지문을 직접 계산하고, 누구나 볼 수 있는 Solana 공개 기록과 맞대어 봐요.</p>
+  </footer>
+
+  <script type="module" src="/static/js/verify.js"></script>
+</body>
+</html>

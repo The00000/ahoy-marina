@@ -111,6 +111,7 @@ A == B → 그때 그 파일 그대로 ✅      A != B → 바뀐 파일 ❌
 | `app/auth.py` | HTTP Basic 인증 | `load_basic_auth`, `is_authorized` |
 | `app/index.html` | 현장 출항 앱 (요트 선택 → 안전 체크 → 기록 확인·원본 대조) | `app.js` |
 | `app/admin.html` | 마리나 관리자 사이트 (요트 등록·서류·이력) | `admin.js`, `loadHistory` |
+| `app/verify.html` | 공개 확인 페이지 (로그인 없음, 브라우저가 해시 계산·체인 조회) | `verify.js` |
 | `chain/__init__.py` | app ↔ chain 입구 | `create_yacht_token`, `record_hash`, `read_recorded_hash` |
 | `chain/solana_token.py` | 요트 토큰 발행 | `mint_yacht_token`, `build_yacht_token_transaction` |
 | `chain/solana_memo.py` | 지갑, RPC, Memo | `load_keypair`, `SolanaRpc`, `send_memo`, `read_memo` |

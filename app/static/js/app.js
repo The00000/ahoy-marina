@@ -68,7 +68,7 @@ function render() {
       },
     });
   } else if (state.step === 2) {
-    renderChecklist(contentEl, state.selectedYacht, state.user, {
+    renderChecklist(contentEl, state.selectedYacht, {
       onBack: () => go(1),
       async onSubmitChecklist(payload) {
         try {

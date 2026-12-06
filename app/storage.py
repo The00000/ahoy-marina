@@ -12,7 +12,7 @@ import os
 import sqlite3
 import uuid
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -240,28 +240,32 @@ def _departure_row_to_dict(row: sqlite3.Row) -> dict:
     }
 
 
-def _iso_date_utc(timestamp: str) -> str:
-    """ISO 8601 시각 문자열에서 UTC 기준 날짜(YYYY-MM-DD)를 뽑습니다."""
+# 한국은 서머타임이 없어 고정 +9시간. 컨테이너에 tzdata 가 없어도 동작합니다.
+KST = timezone(timedelta(hours=9))
+
+
+def _iso_date_kst(timestamp: str) -> str:
+    """ISO 8601 시각 문자열에서 한국 시간 기준 날짜(YYYY-MM-DD)를 뽑습니다."""
     try:
         parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-        if parsed.tzinfo is not None:
-            parsed = parsed.astimezone(timezone.utc)
-        return parsed.date().isoformat()
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(KST).date().isoformat()
     except ValueError:
         return timestamp[:10]
 
 
-def list_yachts(data_dir: Path, today_utc: str | None = None) -> list[dict]:
+def list_yachts(data_dir: Path, today: str | None = None) -> list[dict]:
     """등록된 모든 요트 목록과 오늘 출항 건수·최근 출항 기록을 조회합니다.
 
     Args:
         data_dir: 데이터 폴더.
-        today_utc: 기준 UTC 날짜(YYYY-MM-DD). 생략하면 현재 UTC 날짜를 씁니다.
+        today: 기준 날짜(YYYY-MM-DD, 한국 시간). 생략하면 지금의 한국 날짜를 씁니다.
 
     Returns:
         최신 등록순 요트 딕셔너리 목록.
     """
-    target_date = today_utc or datetime.now(timezone.utc).date().isoformat()
+    target_date = today or datetime.now(KST).date().isoformat()
     with closing(connect(data_dir / "app.db")) as connection:
         yachts = connection.execute(
             "SELECT id, name, vessel_number, owner_name, created_at, mint_address "
@@ -280,7 +284,7 @@ def list_yachts(data_dir: Path, today_utc: str | None = None) -> list[dict]:
     for yacht in yachts:
         yacht_dict = dict(yacht)
         deps = by_yacht.get(yacht_dict["id"], [])
-        today_count = sum(1 for dep in deps if _iso_date_utc(dep["created_at"]) == target_date)
+        today_count = sum(1 for dep in deps if _iso_date_kst(dep["created_at"]) == target_date)
         yacht_dict["today_departures_count"] = today_count
         yacht_dict["latest_departure"] = deps[0] if deps else None
         result.append(yacht_dict)
