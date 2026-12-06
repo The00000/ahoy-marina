@@ -17,15 +17,12 @@ const ITEMS = [
 /**
  * @param {HTMLElement} container
  * @param {object} yacht
- * @param {{ onBack: () => void, onSubmitChecklist: (payload: object) => Promise<void> }} handlers
+ * @param {{ onSubmitChecklist: (payload: object) => Promise<void> }} handlers
  */
-export function renderChecklist(container, yacht, { onBack, onSubmitChecklist }) {
+export function renderChecklist(container, yacht, { onSubmitChecklist }) {
   let passengers = 5;
   const checkboxes = {};
 
-  const backBtn = el("button", "btn btn-ghost back-btn", "요트 목록");
-  backBtn.type = "button";
-  backBtn.addEventListener("click", onBack);
 
   const progressBar = el("progress", "progress-bar");
   progressBar.max = ITEMS.length;
@@ -111,7 +108,6 @@ export function renderChecklist(container, yacht, { onBack, onSubmitChecklist })
   });
 
   container.replaceChildren(
-    backBtn,
     el("div", "screen-title checklist-title", [
       el("div", "", [
         el("h1", "", `${yacht.name} 출항 전 점검`),

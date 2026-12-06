@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="선박번호나 확인 링크로 요트 출항 안전 기록을 찾아 확인하세요.">
+  <meta name="robots" content="noindex">
+  <title>출항 기록 조회 Ahoy Marina</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hedvig+Letters+Serif:opsz@12..24&family=Noto+Serif+KR:wght@600&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="/static/css/main.css">
+</head>
+<body class="site-public">
+  <header class="masthead proof">
+    <div class="bar">
+      <p class="wordmark"><strong>Ahoy Marina</strong><span>공개 조회</span></p>
+      <p class="who"><span>손님·해경·보험사</span><strong>로그인 없음</strong></p>
+    </div>
+    <nav class="gnb" aria-label="메뉴">
+      <ul>
+        <li><a href="/check" aria-current="page">기록 조회</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="page">
+    <div class="screen-title">
+      <h1>출항 기록 조회</h1>
+      <p>요트의 선박번호를 넣거나, 받은 확인 링크를 붙여 넣으세요.</p>
+    </div>
+    <form id="lookup" class="lookup" method="get" action="/check">
+      <label class="field" for="q">선박번호 또는 확인 링크</label>
+      <div class="row">
+        <input id="q" name="q" type="text" required autocomplete="off" autocapitalize="characters" placeholder="예: BS-2041">
+        <button class="btn btn-primary" type="submit">찾기</button>
+      </div>
+    </form>
+    <p id="status" class="status-banner" role="status" aria-live="polite"></p>
+    <div id="results" aria-live="polite"></div>
+    <noscript><p class="status-banner">기록을 찾으려면 JavaScript를 켜 주세요.</p></noscript>
+  </main>
+
+  <footer class="site-switch">
+    <p class="muted">개인정보 없이 승선 인원과 안전 점검 결과만 보여요. 기록을 열면 내 기기가 Solana 공개 기록과 직접 대조해요.</p>
+  </footer>
+
+  <script type="module" src="/static/js/check.js"></script>
+</body>
+</html>

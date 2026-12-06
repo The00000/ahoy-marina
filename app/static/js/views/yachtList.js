@@ -7,9 +7,9 @@ import { el } from "./dom.js";
 /**
  * @param {HTMLElement} container
  * @param {Array<object>} yachts
- * @param {{ onStartChecklist: (yacht: object) => void, onViewLatestRecord: (yacht: object) => void }} handlers
+ * @param {{ onStartChecklist: (yacht: object) => void, onViewRecords: (yacht: object) => void }} handlers
  */
-export function renderYachtList(container, yachts, { onStartChecklist, onViewLatestRecord }) {
+export function renderYachtList(container, yachts, { onStartChecklist, onViewRecords }) {
   container.replaceChildren(
     el("div", "screen-title", [el("h1", "", "오늘 출항할 요트"), el("p", "", "요트를 고르고 출항 전 안전 점검을 시작하세요.")])
   );
@@ -31,9 +31,9 @@ export function renderYachtList(container, yachts, { onStartChecklist, onViewLat
     const buttons = el("div", "yacht-actions", [prepareBtn]);
 
     if (yacht.latest_departure) {
-      const recordBtn = el("button", "btn btn-ghost", "최근 기록");
+      const recordBtn = el("button", "btn btn-ghost", "출항 기록");
       recordBtn.type = "button";
-      recordBtn.addEventListener("click", () => onViewLatestRecord(yacht));
+      recordBtn.addEventListener("click", () => onViewRecords(yacht));
       buttons.append(recordBtn);
     }
 

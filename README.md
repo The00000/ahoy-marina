@@ -35,6 +35,15 @@ docker compose up -d
 
 Open <http://localhost:8000> and authenticate with the `username:password` stored in `/home/to/ahoy-secrets/basic-auth.txt`. The service binds to loopback only and requires HTTP Basic authentication on every route. The credentials file is mounted read-only at `/secrets/basic-auth.txt`; startup fails if it is missing or invalid. Never commit or print the credentials.
 
+Two accounts, one `username:password` line per file:
+
+| File (in `/home/to/ahoy-secrets/`) | Who | Can use |
+|---|---|---|
+| `basic-auth.txt` (required) | Marina admin | everything, including `/admin`, yacht registration and document upload |
+| `operator-auth.txt` (optional) | Rental company staff | field app `/` and departure checks; `/admin`, yacht registration and uploads return 403 |
+
+Anyone can use `/check` (look up by vessel number or verify link) and `/verify/{id}` without logging in.
+
 ## API
 
 Register a yacht:

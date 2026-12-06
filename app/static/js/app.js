@@ -6,12 +6,12 @@
 
 import { createDeparture, getMe, getYachtHistory, listYachts } from "./api/client.js";
 import { renderChecklist } from "./views/checklist.js";
-import { renderRecordView } from "./views/recordView.js";
+import { renderHistoryView, renderRecordView } from "./views/recordView.js";
 import { renderYachtList } from "./views/yachtList.js";
 
 const state = {
   user: "",
-  step: 1, // 1 | 2 | 3
+  step: 1, // 1 목록 | 2 점검 | 3 기록 1건 | 4 요트의 기록 목록 (단계 표시는 3)
   yachts: [],
   selectedYacht: null,
   departures: [],
@@ -27,9 +27,11 @@ function setStatus(message, kind = "") {
   statusEl.className = kind ? `status-banner ${kind}` : "status-banner";
 }
 
-function go(step) {
+function go(step, { push = true } = {}) {
   state.step = step;
   setStatus("");
+  // 단계마다 기록을 남겨 브라우저 뒤로 가기로 이전 단계에 돌아가요.
+  if (push) history.pushState({ step }, "");
   render();
   const heading = contentEl.querySelector("h1");
   heading.tabIndex = -1;
@@ -44,9 +46,10 @@ async function loadDepartures(yacht) {
 
 function render() {
   stepEls.forEach((li, index) => {
-    li.classList.toggle("active", state.step === index + 1);
-    li.classList.toggle("done", state.step > index + 1);
-    if (state.step === index + 1) li.setAttribute("aria-current", "step");
+    const shown = Math.min(state.step, 3);
+    li.classList.toggle("active", shown === index + 1);
+    li.classList.toggle("done", shown > index + 1);
+    if (shown === index + 1) li.setAttribute("aria-current", "step");
     else li.removeAttribute("aria-current");
   });
 
@@ -56,12 +59,11 @@ function render() {
         state.selectedYacht = yacht;
         go(2);
       },
-      async onViewLatestRecord(yacht) {
+      async onViewRecords(yacht) {
         state.selectedYacht = yacht;
         try {
           await loadDepartures(yacht);
-          state.activeRecord = state.departures[0] || null;
-          go(3);
+          go(4);
         } catch (error) {
           setStatus(error.message || String(error), "error");
         }
@@ -69,7 +71,6 @@ function render() {
     });
   } else if (state.step === 2) {
     renderChecklist(contentEl, state.selectedYacht, {
-      onBack: () => go(1),
       async onSubmitChecklist(payload) {
         try {
           const record = await createDeparture(state.selectedYacht.id, payload);
@@ -84,10 +85,13 @@ function render() {
         }
       },
     });
-  } else {
-    renderRecordView(contentEl, state.selectedYacht, state.activeRecord, state.departures, {
-      onBackToList: () => go(1),
+  } else if (state.step === 3) {
+    renderRecordView(contentEl, state.selectedYacht, state.activeRecord, {
       onNewChecklist: () => go(2),
+      onShowHistory: () => go(4),
+    });
+  } else {
+    renderHistoryView(contentEl, state.selectedYacht, state.departures, {
       onSelectRecord(record) {
         state.activeRecord = record;
         go(3);
@@ -101,8 +105,24 @@ async function bootstrap() {
   state.user = me.username;
   state.yachts = yachts;
   document.getElementById("user-name").textContent = me.username;
+  document.getElementById("user-role").textContent = me.role === "admin" ? "관리자" : "대여업체";
+  document.getElementById("admin-link").hidden = me.role !== "admin";
+  history.replaceState({ step: 1 }, "");
   render();
 }
+
+// 메뉴의 요트 목록: 새로고침 없이 ① 로 돌아가요.
+document.querySelector('.gnb a[href="/"]').addEventListener("click", (event) => {
+  event.preventDefault();
+  if (state.step !== 1) go(1);
+});
+
+window.addEventListener("popstate", (event) => {
+  const step = event.state?.step || 1;
+  // 고른 요트나 기록이 없으면(새로고침 뒤 등) 목록으로 돌아가요.
+  const ready = step === 1 || (state.selectedYacht && (step !== 3 || state.activeRecord));
+  go(ready ? step : 1, { push: false });
+});
 
 const loading = document.createElement("p");
 loading.className = "muted";

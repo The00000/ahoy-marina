@@ -4,9 +4,10 @@
   1. POST /yachts                 요트 등록 → DB 저장 → chain.create_yacht_token() 으로 요트 토큰 발행
   2. POST /yachts/{id}/documents  서류 업로드 → SHA-256 해시 계산 → 파일·DB 저장 → chain.record_hash() 로 온체인 기록
   3. GET  /yachts/{id}            요트 정보 + 서류 목록(해시, 시각) 조회
-  4. GET  /                       현장 출항 앱(app/index.html) — 선장·현장 담당용 모바일 화면 3개
-  5. GET  /admin                  마리나 관리자 사이트(app/admin.html) — 요트 등록·서류·이력
-  6. GET  /verify/{id}             공개 확인 페이지 — 로그인 없이, 보는 사람의 브라우저가 해시 재계산·체인 대조
+  4. GET  /                       대여업체 현장 앱(app/index.html) — 출항 전 점검 모바일 화면 3개
+  5. GET  /admin                  마리나 관리자 사이트(app/admin.html) — 요트 목록 → 요트별 토큰·서류·출항 기록 (관리자 계정만)
+  6. GET  /check                  공개 조회 페이지 — 로그인 없이 선박번호·확인 링크로 출항 기록 찾기
+  7. GET  /verify/{id}             공개 확인 페이지 — 로그인 없이, 보는 사람의 브라우저가 해시 재계산·체인 대조
 
 블록체인 코드는 전부 chain/ 폴더에 있고, 이 파일은 chain 의 함수 두 개
 (create_yacht_token, record_hash)만 부릅니다. 그래서 나중에 chain/ 내부를
@@ -39,9 +40,18 @@ from app import auth, storage
 # app/ 이 아는 chain 함수는 이 두 개뿐 (chain/__init__.py)
 from chain import create_yacht_token, record_hash
 
-# 로그인 없이 볼 수 있는 경로: 공개 확인 페이지, 그 페이지가 읽는 원본, QR, 정적 파일.
-# 쓰기와 직원·관리자 화면은 계속 Basic Auth 로 잠급니다.
-PUBLIC_PATH = re.compile(r"^/(static/.+|verify/[0-9a-f]{32}(/qr\.svg)?|public/departures/[0-9a-f]{32})$")
+# 로그인 없이 볼 수 있는 경로(GET 만): 공개 조회·확인 페이지, 그 페이지가 읽는 원본과 목록, QR, 정적 파일.
+# 쓰기와 업체·관리자 화면은 계속 Basic Auth 로 잠급니다.
+PUBLIC_PATH = re.compile(
+    r"^/(static/.+|check|verify/[0-9a-f]{32}(/qr\.svg)?|public/departures(/[0-9a-f]{32})?)$"
+)
+# 관리자 계정만 하는 일: 관리자 화면, 요트 등록, 서류 업로드. 대여업체 계정은 현장 앱(출항 점검)만 씁니다.
+ADMIN_WRITE_PATH = re.compile(r"^/yachts(/[^/]+/documents)?$")
+
+
+def admin_only(method: str, path: str) -> bool:
+    """관리자 계정만 허용하는 요청인지 돌려줍니다."""
+    return path == "/admin" or (method == "POST" and bool(ADMIN_WRITE_PATH.match(path)))
 
 # 업로드 파일 최대 크기: 10 MiB
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -49,6 +59,8 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 DEFAULT_DATA_DIR = Path(os.environ.get("AHOY_DATA_DIR", "/data"))
 # 로그인 아이디:비밀번호 파일. /secrets 는 읽기 전용으로 연결된 비밀값 폴더
 DEFAULT_AUTH_FILE = Path(os.environ.get("AHOY_BASIC_AUTH_FILE", "/secrets/basic-auth.txt"))
+# 대여업체(현장) 계정 파일. 없으면 업체 계정 없이 관리자 계정만 동작합니다.
+DEFAULT_OPERATOR_AUTH_FILE = Path(os.environ.get("AHOY_OPERATOR_AUTH_FILE", "/secrets/operator-auth.txt"))
 
 
 class YachtCreate(BaseModel):
@@ -109,7 +121,11 @@ def now_utc() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH_FILE) -> FastAPI:
+def create_app(
+    data_dir: Path = DEFAULT_DATA_DIR,
+    auth_file: Path = DEFAULT_AUTH_FILE,
+    operator_auth_file: Path = DEFAULT_OPERATOR_AUTH_FILE,
+) -> FastAPI:
     """FastAPI 앱을 만들어 돌려줍니다 (앱 팩토리).
 
     인증 미들웨어와 모든 API 함수는 이 안에서 정의됩니다. 경로를 인자로 받으므로
@@ -117,13 +133,15 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
 
     Args:
         data_dir: DB 와 업로드 파일을 둘 폴더.
-        auth_file: 로그인 정보 파일. 서버가 시작할 때(lifespan) 읽습니다.
+        auth_file: 관리자 로그인 정보 파일. 서버가 시작할 때(lifespan) 읽습니다.
+        operator_auth_file: 대여업체 로그인 정보 파일. 없으면 업체 계정 없음.
 
     Returns:
         uvicorn 이 실행할 앱 객체.
     """
     data_dir = Path(data_dir)
     auth_file = Path(auth_file)
+    operator_auth_file = Path(operator_auth_file)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -135,6 +153,7 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
             _app: FastAPI 가 넘겨주는 앱 객체 (바깥의 ``app`` 을 쓰므로 사용하지 않음).
         """
         app.state.basic_auth = auth.load_basic_auth(auth_file)
+        app.state.operator_auth = auth.load_basic_auth(operator_auth_file) if operator_auth_file.is_file() else None
         storage.initialize_storage(data_dir)
         yield
 
@@ -160,9 +179,16 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
         """
         if request.method == "GET" and PUBLIC_PATH.match(request.url.path):
             return await call_next(request)
-        username, password = getattr(app.state, "basic_auth", (None, None))
         authorization = request.headers.get("authorization", "")
-        if not auth.is_authorized(authorization, username, password):
+        operator = getattr(app.state, "operator_auth", None)
+        if auth.is_authorized(authorization, *getattr(app.state, "basic_auth", (None, None))):
+            request.state.role = "admin"
+        elif operator and auth.is_authorized(authorization, *operator):
+            if admin_only(request.method, request.url.path):
+                # 401 이 아니라 403: 다시 로그인 창을 띄우지 않고 권한이 없다고만 알려요.
+                return HTMLResponse("관리자만 쓸 수 있어요.", status_code=403)
+            request.state.role = "operator"
+        else:
             return HTMLResponse(
                 "Authentication required", status_code=401,
                 headers={"WWW-Authenticate": 'Basic realm="Ahoy Marina"'},
@@ -198,6 +224,19 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
         segno.make(url, error="m").save(buffer, kind="svg", scale=6, border=2, dark="#0d1b2a", xmldecl=False)
         return Response(buffer.getvalue(), media_type="image/svg+xml")
 
+    @app.get("/check", response_class=HTMLResponse)
+    def check_page() -> str:
+        """``GET /check`` : 공개 조회 페이지(``app/check.html``). 선박번호나 확인 링크를 입력해 찾습니다."""
+        return Path(__file__).with_name("check.html").read_text(encoding="utf-8")
+
+    @app.get("/public/departures")
+    def public_departures(vessel_number: str = "") -> list[dict]:
+        """``GET /public/departures?vessel_number=`` : 선박번호로 최근 출항 기록 목록(공개, 개인정보 없음)."""
+        vessel_number = vessel_number.strip()
+        if not vessel_number:
+            raise HTTPException(status_code=422, detail="선박번호를 입력해 주세요.")
+        return storage.find_departures_by_vessel(data_dir, vessel_number)
+
     @app.get("/public/departures/{departure_id}")
     def public_departure(departure_id: str) -> dict:
         """``GET /public/departures/{id}`` : 공개 확인용 원본.
@@ -218,12 +257,11 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
         }
 
     @app.get("/me")
-    def me() -> dict:
-        """``GET /me`` : 로그인한 아이디를 돌려줍니다 (화면 상단 사용자 표시용).
-
-        shortcut: 계정이 Basic Auth 하나뿐이라 그 아이디를 그대로 돌려줌, 다중 계정이 생기면 요청 헤더에서 읽도록 변경.
-        """
-        return {"username": app.state.basic_auth[0]}
+    def me(request: Request) -> dict:
+        """``GET /me`` : 로그인한 계정과 역할(``admin`` 관리자 / ``operator`` 대여업체)을 돌려줍니다."""
+        role = request.state.role
+        account = app.state.basic_auth if role == "admin" else app.state.operator_auth
+        return {"username": account[0], "role": role}
 
     @app.get("/yachts")
     def list_yachts_endpoint() -> list[dict]:

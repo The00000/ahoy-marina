@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="요트를 등록하고 서류를 업로드하거나 마리나 이력을 조회하세요.">
+  <meta name="description" content="요트를 등록하고, 요트별 토큰·서류·출항 기록을 관리하세요.">
   <title>Ahoy Marina 관리자</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -16,71 +16,78 @@
       <p class="wordmark"><strong>Ahoy Marina</strong><span>마리나 관리자</span></p>
       <p class="who" title="로그인한 사용자"><span>관리자</span><strong id="user-name">…</strong></p>
     </div>
+    <nav class="gnb" aria-label="메뉴">
+      <ul>
+        <li><a href="#/" data-route="list">요트 목록</a></li>
+        <li><a href="#/new" data-route="new">요트 등록</a></li>
+        <li><a href="/">현장 앱</a></li>
+        <li><a href="/check">공개 조회</a></li>
+      </ul>
+    </nav>
   </header>
 
   <main class="page page-wide">
-    <div class="screen-title"><h1>요트와 서류</h1><p>요트를 등록하고 서류를 올리거나 이력을 조회해요.</p></div>
     <p id="status" class="status-banner" role="status" aria-live="polite"></p>
-    <noscript><p class="status-banner">요트와 서류를 관리하려면 JavaScript를 켜 주세요.</p></noscript>
+    <noscript><p class="status-banner">요트를 관리하려면 JavaScript를 켜 주세요.</p></noscript>
 
-    <section class="registry">
-      <h2 id="registry-title">등록된 요트</h2>
-      <div id="yacht-table" aria-live="polite"></div>
+    <section id="list-view">
+      <div class="screen-title"><h1 id="registry-title">요트</h1><p>요트를 열면 토큰, 서류, 출항 기록을 봐요.</p></div>
+      <div id="yacht-table" class="registry" aria-live="polite"></div>
     </section>
 
-    <div class="admin-grid">
-      <section class="panel">
-        <h2>요트 등록</h2>
-        <p class="muted">등록하면 devnet에 요트 토큰 1개가 발행돼요.</p>
-        <form id="yacht-form" class="stack">
-          <label class="field">요트 이름
-            <input name="name" type="text" maxlength="200" required placeholder="예: ABC호">
-          </label>
-          <label class="field">선박번호
-            <input name="vessel_number" type="text" maxlength="100" required placeholder="예: BS-2041">
-          </label>
-          <label class="field">소유주 이름
-            <input name="owner_name" type="text" maxlength="200" required placeholder="예: 김선장">
-          </label>
-          <button class="btn" type="submit">등록</button>
-        </form>
-      </section>
+    <section id="new-view" hidden>
+      <div class="screen-title"><h1>요트 등록</h1><p>등록하면 이 요트 몫으로 Solana devnet에 토큰 1개가 발행돼요.</p></div>
+      <form id="yacht-form" class="stack form-narrow">
+        <label class="field">요트 이름
+          <input name="name" type="text" maxlength="200" required placeholder="예: ABC호">
+        </label>
+        <label class="field">선박번호
+          <input name="vessel_number" type="text" maxlength="100" required placeholder="예: BS-2041">
+        </label>
+        <label class="field">소유주 이름
+          <input name="owner_name" type="text" maxlength="200" required placeholder="예: 김선장">
+        </label>
+        <button class="btn btn-primary" type="submit">등록하고 토큰 발행</button>
+      </form>
+    </section>
 
-      <section class="panel">
-        <h2>서류 업로드</h2>
-        <p class="muted">파일은 마리나 서버에 저장하고 체인에는 해시만 기록해요.</p>
-        <form id="document-form" class="stack">
-          <label class="field">요트 ID
-            <input id="document-yacht-id" name="yacht_id" type="text" required placeholder="위 표에서 ID 선택">
-          </label>
-          <label class="field">종류
-            <select name="kind" required>
-              <option value="등록증">등록증</option>
-              <option value="정비">정비</option>
-              <option value="보험">보험</option>
-            </select>
-          </label>
-          <label class="field">파일
-            <input name="file" type="file" required>
-          </label>
-          <button class="btn btn-primary" type="submit">서류 업로드</button>
-        </form>
-      </section>
-      <section class="panel history-panel">
-        <h2>이력 조회</h2>
-        <label for="history-yacht-id">요트 ID</label>
-        <div class="row">
-          <input id="history-yacht-id" type="text" required placeholder="요트 ID">
-          <button id="load-history" class="btn" type="button">조회</button>
-        </div>
-        <div id="history" aria-live="polite"></div>
-      </section>
-    </div>
+    <section id="detail-view" hidden>
+      <div class="screen-title"><h1 id="detail-name"></h1><p id="detail-meta"></p></div>
+      <div id="detail-token" class="chain-note"></div>
+      <div class="admin-grid detail-grid">
+        <section class="panel">
+          <h2>서류</h2>
+          <p class="muted">파일은 마리나 서버에 저장하고, 체인에는 파일의 지문(해시)만 기록해요.</p>
+          <a id="upload-link" class="btn" href="#/">서류 올리기</a>
+          <ul id="documents" class="history-list doc-list"></ul>
+        </section>
+        <section class="panel">
+          <h2>출항 기록</h2>
+          <p class="muted">대여업체가 현장 앱에서 저장한 출항 전 점검이에요. 공개 확인은 로그인 없이 누구나 열 수 있어요.</p>
+          <ul id="departures" class="history-list"></ul>
+        </section>
+      </div>
+    </section>
+
+    <section id="upload-view" hidden>
+      <a id="upload-back" class="btn btn-ghost back-btn" href="#/">요트로 돌아가기</a>
+      <div class="screen-title"><h1>서류 올리기</h1><p id="upload-for"></p></div>
+      <form id="document-form" class="stack form-narrow">
+        <label class="field">종류
+          <select name="kind" required>
+            <option value="등록증">등록증</option>
+            <option value="정비">정비</option>
+            <option value="보험">보험</option>
+          </select>
+        </label>
+        <label class="field">파일
+          <input name="file" type="file" required>
+        </label>
+        <p class="muted">파일은 마리나 서버에 저장하고, 체인에는 파일의 지문(해시)만 기록해요.</p>
+        <button class="btn btn-primary" type="submit">서류 올리기</button>
+      </form>
+    </section>
   </main>
-
-  <footer class="site-switch">
-    <a href="/">현장 출항 앱</a>
-  </footer>
 
   <script type="module" src="/static/js/admin.js"></script>
 </body>

@@ -28,7 +28,11 @@ class YachtApiTests(unittest.TestCase):
         self.data_dir = Path(self.temp_dir.name)
         self.auth_file = self.data_dir / "basic-auth.txt"
         self.auth_file.write_text("test:random:test-password\n", encoding="utf-8")
-        self.client_context = TestClient(create_app(data_dir=self.data_dir, auth_file=self.auth_file))
+        self.operator_file = self.data_dir / "operator-auth.txt"
+        self.operator_file.write_text("crew:crew-password\n", encoding="utf-8")
+        self.client_context = TestClient(
+            create_app(data_dir=self.data_dir, auth_file=self.auth_file, operator_auth_file=self.operator_file)
+        )
         self.client = self.client_context.__enter__()
         self.client.auth = ("test", "random:test-password")
 
@@ -168,11 +172,41 @@ class YachtApiTests(unittest.TestCase):
         self.assertEqual(admin.status_code, 200)
         self.assertIn("yacht-form", admin.text)
         self.assertIn("document-form", admin.text)
-        self.assertIn("load-history", admin.text)
 
-    def test_me_returns_logged_in_username(self):
-        """``/me`` 는 로그인한 아이디를 돌려줍니다."""
-        self.assertEqual(self.client.get("/me").json(), {"username": "test"})
+    def test_me_returns_logged_in_username_and_role(self):
+        """``/me`` 는 로그인한 아이디와 역할을 돌려줍니다."""
+        self.assertEqual(self.client.get("/me").json(), {"username": "test", "role": "admin"})
+        self.assertEqual(self.client.get("/me", auth=("crew", "crew-password")).json(), {"username": "crew", "role": "operator"})
+
+    def test_operator_can_inspect_departures_but_not_manage_yachts(self):
+        """대여업체 계정은 현장 앱과 출항 점검만, 관리자 일(화면·요트 등록·서류)은 403 입니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        crew = ("crew", "crew-password")
+        self.assertEqual(self.client.get("/", auth=crew).status_code, 200)
+        self.assertEqual(self.client.get("/yachts", auth=crew).status_code, 200)
+        self.assertEqual(self.client.get(f"/yachts/{yacht_id}/departures", auth=crew).status_code, 200)
+        with patch("app.main.record_hash", return_value=None):
+            created = self.client.post(
+                f"/yachts/{yacht_id}/departures", auth=crew, json={"passenger_count": 2, "checks": {"a": True}}
+            )
+        self.assertEqual(created.status_code, 201)
+        for method, path in (("get", "/admin"), ("post", "/yachts"), ("post", f"/yachts/{yacht_id}/documents")):
+            with self.subTest(path=path):
+                self.assertEqual(getattr(self.client, method)(path, auth=crew).status_code, 403)
+        self.assertEqual(self.client.get("/", auth=("crew", "wrong")).status_code, 401)
+
+    def test_public_lookup_by_vessel_number(self):
+        """누구나 선박번호로 최근 출항 기록을 찾을 수 있고, 원본·개인정보는 목록에 없습니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        dep = self.create_departure(yacht_id)
+        self.client.auth = None
+        self.assertEqual(self.client.get("/check").status_code, 200)
+        found = self.client.get("/public/departures", params={"vessel_number": " bc-204 "})
+        self.assertEqual(found.status_code, 200)
+        self.assertEqual([d["id"] for d in found.json()], [dep["id"]])
+        self.assertEqual(set(found.json()[0]), {"id", "yacht_name", "vessel_number", "created_at", "passenger_count", "on_chain"})
+        self.assertEqual(self.client.get("/public/departures", params={"vessel_number": "NONE"}).json(), [])
+        self.assertEqual(self.client.get("/public/departures").status_code, 422)
 
     def create_departure(self, yacht_id, signature="SigDeparture111"):
         """출항 기록 1건을 만드는 헬퍼입니다 (체인 전송은 가짜)."""

@@ -348,6 +348,28 @@ def find_yacht_departures(data_dir: Path, yacht_id: str) -> list[dict] | None:
     return [_departure_row_to_dict(row) for row in rows]
 
 
+def find_departures_by_vessel(data_dir: Path, vessel_number: str, limit: int = 20) -> list[dict]:
+    """선박번호(대소문자 무시)로 최근 출항 기록을 최신순으로 읽습니다. 공개 조회용이라 원본·점검자는 빼고 돌려줍니다."""
+    with closing(connect(data_dir / "app.db")) as connection:
+        rows = connection.execute(
+            "SELECT d.id, d.created_at, d.passenger_count, d.tx_signature, y.name AS yacht_name, y.vessel_number "
+            "FROM departures d JOIN yachts y ON y.id = d.yacht_id "
+            "WHERE y.vessel_number = ? COLLATE NOCASE ORDER BY d.created_at DESC, d.id DESC LIMIT ?",
+            (vessel_number, limit),
+        ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "yacht_name": row["yacht_name"],
+            "vessel_number": row["vessel_number"],
+            "created_at": row["created_at"],
+            "passenger_count": row["passenger_count"],
+            "on_chain": bool(row["tx_signature"]),
+        }
+        for row in rows
+    ]
+
+
 def find_departure(data_dir: Path, departure_id: str) -> dict | None:
     """출항 기록 1건을 읽습니다. 없으면 ``None``."""
     with closing(connect(data_dir / "app.db")) as connection:
