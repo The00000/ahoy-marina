@@ -3,38 +3,35 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Ahoy Marina · 관리자</title>
-  <link rel="stylesheet" href="/static/css/main.css">
+  <meta name="description" content="요트를 등록하고 서류를 업로드하거나 마리나 이력을 조회하세요.">
+  <title>Ahoy Marina 관리자</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hedvig+Letters+Serif:opsz@12..24&family=Noto+Serif+KR:wght@600&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="static/css/main.css">
 </head>
 <body class="site-admin">
-  <header class="appbar">
-    <div class="appbar-inner">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">🏢</span>
-        <div>
-          <strong>Ahoy Marina</strong>
-          <small>마리나 관리자</small>
-        </div>
-      </div>
-      <div class="user-chip" title="로그인한 사용자">
-        <span class="role">마리나 관리자</span>
-        <strong id="user-name">…</strong>
-      </div>
+  <header class="masthead band">
+    <div class="bar">
+      <p class="wordmark"><strong>Ahoy Marina</strong><span>마리나 관리자</span></p>
+      <p class="who" title="로그인한 사용자"><span>관리자</span><strong id="user-name">…</strong></p>
     </div>
   </header>
 
   <main class="page page-wide">
+    <div class="screen-title"><h1>요트와 서류</h1><p>요트를 등록하고 서류를 올리거나 이력을 조회해요.</p></div>
     <p id="status" class="status-banner" role="status" aria-live="polite"></p>
+    <noscript><p class="status-banner">요트와 서류를 관리하려면 JavaScript를 켜 주세요.</p></noscript>
 
-    <section class="panel">
-      <h2>등록된 요트</h2>
+    <section class="registry">
+      <h2 id="registry-title">등록된 요트</h2>
       <div id="yacht-table" aria-live="polite"></div>
     </section>
 
     <div class="admin-grid">
       <section class="panel">
         <h2>요트 등록</h2>
-        <p class="muted">등록하면 devnet 에 요트 토큰 1개가 발행돼요.</p>
+        <p class="muted">등록하면 devnet에 요트 토큰 1개가 발행돼요.</p>
         <form id="yacht-form" class="stack">
           <label class="field">요트 이름
             <input name="name" type="text" maxlength="200" required placeholder="예: ABC호">
@@ -45,13 +42,13 @@
           <label class="field">소유주 이름
             <input name="owner_name" type="text" maxlength="200" required placeholder="예: 김선장">
           </label>
-          <button class="btn btn-primary" type="submit">등록</button>
+          <button class="btn" type="submit">등록</button>
         </form>
       </section>
 
       <section class="panel">
         <h2>서류 업로드</h2>
-        <p class="muted">파일은 마리나 서버에만, 체인에는 해시만 올라가요.</p>
+        <p class="muted">파일은 마리나 서버에 저장하고 체인에는 해시만 기록해요.</p>
         <form id="document-form" class="stack">
           <label class="field">요트 ID
             <input id="document-yacht-id" name="yacht_id" type="text" required placeholder="위 표에서 ID 선택">
@@ -69,20 +66,20 @@
           <button class="btn btn-primary" type="submit">서류 업로드</button>
         </form>
       </section>
+      <section class="panel history-panel">
+        <h2>이력 조회</h2>
+        <label for="history-yacht-id">요트 ID</label>
+        <div class="row">
+          <input id="history-yacht-id" type="text" required placeholder="요트 ID">
+          <button id="load-history" class="btn" type="button">조회</button>
+        </div>
+        <div id="history" aria-live="polite"></div>
+      </section>
     </div>
-
-    <section class="panel">
-      <h2>이력 조회</h2>
-      <div class="row">
-        <input id="history-yacht-id" type="text" required placeholder="요트 ID">
-        <button id="load-history" class="btn" type="button">조회</button>
-      </div>
-      <div id="history" aria-live="polite"></div>
-    </section>
   </main>
 
   <footer class="site-switch">
-    <a href="/">⛵ 현장 출항 앱으로 →</a>
+    <a href="/">현장 출항 앱</a>
   </footer>
 
   <script type="module" src="/static/js/admin.js"></script>

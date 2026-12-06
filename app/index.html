@@ -3,39 +3,38 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0a4f8f">
-  <title>Ahoy Marina · 현장 출항</title>
-  <link rel="stylesheet" href="/static/css/main.css">
+  <meta name="description" content="요트를 선택하고 출항 전 안전을 점검한 뒤 출항 기록을 확인하세요.">
+  <title>Ahoy Marina 현장 출항</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hedvig+Letters+Serif:opsz@12..24&family=Noto+Serif+KR:wght@600&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="static/css/main.css">
 </head>
 <body class="site-field">
-  <header class="appbar">
-    <div class="appbar-inner">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">⛵</span>
-        <div>
-          <strong>Ahoy Marina</strong>
-          <small>현장 출항 앱</small>
-        </div>
-      </div>
-      <div class="user-chip" title="로그인한 사용자">
-        <span class="role">선장 · 현장 담당</span>
-        <strong id="user-name">…</strong>
-      </div>
+  <header class="masthead proof">
+    <div class="bar">
+      <p class="wordmark"><strong>Ahoy Marina</strong><span>현장 출항</span></p>
+      <p class="who" title="로그인한 사용자"><span>현장 담당</span><strong id="user-name">…</strong></p>
     </div>
-    <ol class="stepper" aria-label="출항 절차">
-      <li id="step-1" class="active"><span>1</span>요트 선택</li>
-      <li id="step-2"><span>2</span>안전 체크</li>
-      <li id="step-3"><span>3</span>기록 확인</li>
-    </ol>
+    <nav class="workflow" aria-label="출항 절차">
+      <ol class="stepper">
+        <li id="step-1" class="active" aria-current="step"><span class="num">1</span>요트 선택</li>
+        <li id="step-2"><span class="num">2</span>안전 점검</li>
+        <li id="step-3"><span class="num">3</span>기록 확인</li>
+      </ol>
+    </nav>
   </header>
 
   <main class="page">
     <p id="status" class="status-banner" role="status" aria-live="polite"></p>
-    <div id="step-content" aria-live="polite"></div>
+    <div id="step-content" aria-live="polite">
+      <div class="screen-title"><h1>오늘 출항할 요트</h1></div>
+    </div>
+    <noscript><p class="status-banner">출항 앱을 사용하려면 JavaScript를 켜 주세요.</p></noscript>
   </main>
 
   <footer class="site-switch">
-    <a href="/admin">🏢 마리나 관리자 사이트로 →</a>
+    <a href="/admin">마리나 관리자 사이트</a>
   </footer>
 
   <script type="module" src="/static/js/app.js"></script>

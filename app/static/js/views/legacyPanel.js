@@ -7,6 +7,7 @@
 
 import { getYachtHistory, registerYacht, uploadDocument } from "../api/client.js";
 import { shortHash } from "../domain/canonical.js";
+import { formatDateTime } from "./dom.js";
 
 /**
  * 기존 폼(#yacht-form, #document-form, #load-history)에 이벤트를 연결합니다.
@@ -30,7 +31,7 @@ export function initLegacyPanel({ onStatus, onDataChanged }) {
       historyContainer.replaceChildren();
 
       const heading = document.createElement("h3");
-      heading.textContent = `${yacht.name} · ${yacht.vessel_number} · ${yacht.owner_name}`;
+      heading.textContent = `${yacht.name} (${yacht.vessel_number}), 선주 ${yacht.owner_name}`;
       historyContainer.append(heading);
 
       const token = document.createElement("p");
@@ -42,19 +43,22 @@ export function initLegacyPanel({ onStatus, onDataChanged }) {
         link.textContent = yacht.mint_address;
         token.append("요트 토큰: ", link);
       } else {
-        token.textContent = "요트 토큰: 아직 발행되지 않음";
+        token.textContent = "요트 토큰 미발행";
       }
       historyContainer.append(token);
 
       const list = document.createElement("ul");
       for (const item of yacht.documents || []) {
         const entry = document.createElement("li");
-        entry.textContent = `${item.kind} · ${shortHash(item.sha256)} (${item.sha256}) · ${item.created_at}`;
+        const hash = document.createElement("code");
+        hash.textContent = item.sha256;
+        hash.title = shortHash(item.sha256);
+        entry.append(`${item.kind}, ${formatDateTime(item.created_at)}`, hash);
         list.append(entry);
       }
       if (!yacht.documents?.length) {
         const empty = document.createElement("li");
-        empty.textContent = "등록된 서류가 없습니다.";
+        empty.textContent = "등록된 서류가 없어요.";
         list.append(empty);
       }
       historyContainer.append(list);
@@ -72,8 +76,8 @@ export function initLegacyPanel({ onStatus, onDataChanged }) {
       const yacht = await registerYacht(payload);
       docYachtInput.value = yacht.id;
       historyYachtInput.value = yacht.id;
-      onStatus(`등록 완료 · 요트 ID: ${yacht.id}`, "success");
-      event.currentTarget.reset();
+      onStatus(`등록했어요. 요트 ID ${yacht.id}`, "success");
+      yachtForm.reset();
       await onDataChanged();
       await loadHistory();
     } catch (error) {

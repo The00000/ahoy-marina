@@ -31,6 +31,9 @@ function go(step) {
   state.step = step;
   setStatus("");
   render();
+  const heading = contentEl.querySelector("h1");
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
   window.scrollTo({ top: 0 });
 }
 
@@ -43,6 +46,8 @@ function render() {
   stepEls.forEach((li, index) => {
     li.classList.toggle("active", state.step === index + 1);
     li.classList.toggle("done", state.step > index + 1);
+    if (state.step === index + 1) li.setAttribute("aria-current", "step");
+    else li.removeAttribute("aria-current");
   });
 
   if (state.step === 1) {
@@ -73,7 +78,7 @@ function render() {
           await loadDepartures(state.selectedYacht);
           state.activeRecord = record;
           go(3);
-          if (!record.tx_signature) setStatus("⚠ 체인 전송에 실패해 마리나 DB에만 저장됐어요.");
+          if (!record.tx_signature) setStatus("체인 전송에 실패해 마리나 DB에만 저장됐어요.");
         } catch (error) {
           setStatus(error.message || String(error), "error");
         }
@@ -99,4 +104,11 @@ async function bootstrap() {
   render();
 }
 
-bootstrap().catch((error) => setStatus(error.message || String(error), "error"));
+const loading = document.createElement("p");
+loading.className = "muted";
+loading.textContent = "요트 목록을 불러오는 중이에요.";
+contentEl.append(loading);
+bootstrap().catch((error) => {
+  loading.remove();
+  setStatus(error.message || String(error), "error");
+});

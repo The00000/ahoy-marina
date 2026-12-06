@@ -2,7 +2,7 @@
  * ② 출항 전 체크리스트 화면.
  *
  * 4개 항목(승선신고서 인원, 신분증, 구명조끼, 안전·기상 안내)이 모두 체크돼야
- * [체크 완료 → 박제] 버튼이 켜집니다. 점검자는 로그인한 사용자입니다.
+ * [출항 기록 저장] 버튼이 켜집니다. 점검자는 로그인한 사용자입니다.
  */
 
 import { el } from "./dom.js";
@@ -24,22 +24,25 @@ export function renderChecklist(container, yacht, inspectorName, { onBack, onSub
   let passengers = 5;
   const checkboxes = {};
 
-  const backBtn = el("button", "btn btn-ghost", "← 요트 목록");
+  const backBtn = el("button", "btn btn-ghost back-btn", "요트 목록");
   backBtn.type = "button";
   backBtn.addEventListener("click", onBack);
 
-  const progressFill = el("div");
-  const progressBar = el("div", "progress-bar", [progressFill]);
-  const progressCount = el("span", "", "0 / 4");
-  const progress = el("div", "progress", [progressBar, el("div", "progress-label", ["안전 체크", progressCount])]);
+  const progressBar = el("progress", "progress-bar");
+  progressBar.max = ITEMS.length;
+  progressBar.value = 0;
+  progressBar.setAttribute("aria-label", "안전 점검 진행률");
+  const progressCount = el("span", "figure", "0 / 4");
+  const progress = el("div", "progress", [el("div", "progress-label", ["점검 완료", progressCount]), progressBar]);
 
-  const submitBtn = el("button", "btn btn-primary btn-xl btn-block", "체크 완료 → 박제");
+  const submitLabel = "출항 기록 저장";
+  const submitBtn = el("button", "btn btn-primary", submitLabel);
   submitBtn.type = "submit";
   submitBtn.disabled = true;
 
   function update() {
     const done = ITEMS.filter((item) => checkboxes[item.name].checked).length;
-    progressFill.style.width = `${(done / ITEMS.length) * 100}%`;
+    progressBar.value = done;
     progressBar.classList.toggle("complete", done === ITEMS.length);
     progressCount.textContent = `${done} / ${ITEMS.length}`;
     submitBtn.disabled = done !== ITEMS.length;
@@ -50,9 +53,7 @@ export function renderChecklist(container, yacht, inspectorName, { onBack, onSub
     const button = el("button", "", label);
     button.type = "button";
     button.setAttribute("aria-label", delta > 0 ? "인원 늘리기" : "인원 줄이기");
-    // 라벨 안의 버튼이 체크박스까지 토글하지 않게 막습니다.
-    button.addEventListener("click", (event) => {
-      event.preventDefault();
+    button.addEventListener("click", () => {
       passengers = Math.min(200, Math.max(1, passengers + delta));
       counterOut.textContent = `${passengers}명`;
     });
@@ -60,34 +61,42 @@ export function renderChecklist(container, yacht, inspectorName, { onBack, onSub
   }
 
   const form = el("form");
+  const checks = el("div", "checklist");
   for (const item of ITEMS) {
-    const input = el("input");
+    const input = el("input", "checkbox");
     input.type = "checkbox";
     input.name = item.name;
     input.addEventListener("change", update);
     checkboxes[item.name] = input;
 
-    const card = el("label", "check-card", [
+    const label = el("label", "check-label", [
       input,
-      el("span", "tick", "✓"),
       el("span", "label", [item.text, el("small", "", item.hint)]),
     ]);
+    const row = el("div", "check-row", [label]);
     if (item.name === "manifest_checked") {
-      card.append(el("span", "counter", [counterButton("−", -1), counterOut, counterButton("+", 1)]));
+      const counter = el("div", "counter", [counterButton("−", -1), counterOut, counterButton("+", 1)]);
+      counter.setAttribute("role", "group");
+      counter.setAttribute("aria-label", "승선 인원");
+      row.append(counter);
     }
-    form.append(card);
+    checks.append(row);
   }
 
   form.append(
-    el("p", "privacy-note", `🔒 점검자 ${inspectorName} · 승객 정보는 마리나 DB에만 저장되고, 체인에는 해시(지문)만 올라가요.`),
-    el("div", "sticky-action", [submitBtn])
+    checks,
+    el("div", "checklist-action", [
+      el("p", "privacy-note", "승객 정보는 마리나 DB에만 저장되고 체인에는 해시(지문)만 올라가요."),
+      submitBtn,
+    ])
   );
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (submitBtn.disabled) return;
     submitBtn.disabled = true;
-    submitBtn.textContent = "⛓ devnet에 기록 중…";
+    submitBtn.textContent = "출항 기록 저장 중…";
+    submitBtn.setAttribute("aria-busy", "true");
     try {
       await onSubmitChecklist({
         inspector_name: inspectorName,
@@ -96,18 +105,25 @@ export function renderChecklist(container, yacht, inspectorName, { onBack, onSub
       });
     } finally {
       // 성공하면 화면이 바뀌므로, 남아 있다면 실패한 경우입니다.
-      submitBtn.textContent = "체크 완료 → 박제";
+      submitBtn.textContent = submitLabel;
+      submitBtn.removeAttribute("aria-busy");
       update();
     }
   });
 
   container.replaceChildren(
     backBtn,
-    el("div", "screen-title", [
-      el("h2", "", `${yacht.name} ⛵ 출항 전 체크`),
-      el("p", "", `${yacht.vessel_number} · ${yacht.mint_address ? "토큰 ✔" : "토큰 미발행"}`),
+    el("div", "screen-title checklist-title", [
+      el("div", "", [
+        el("h1", "", `${yacht.name} 출항 전 점검`),
+        el("p", "yacht-meta", [
+          el("span", "", yacht.vessel_number),
+          el("span", "", yacht.mint_address ? "토큰 발행" : "토큰 미발행"),
+          el("span", "", `점검자 ${inspectorName}`),
+        ]),
+      ]),
+      progress,
     ]),
-    progress,
     form
   );
 }

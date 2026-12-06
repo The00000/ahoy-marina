@@ -21,24 +21,35 @@ async function renderYachtTable(loadHistory) {
     return;
   }
   const rows = yachts.map((yacht) => {
-    const pick = el("button", "btn", "선택");
+    const pick = el("button", "btn btn-small", "선택");
     pick.type = "button";
-    pick.style.minHeight = "36px";
+    pick.setAttribute("aria-label", `${yacht.name} 선택`);
     pick.addEventListener("click", () => {
       document.getElementById("document-yacht-id").value = yacht.id;
       document.getElementById("history-yacht-id").value = yacht.id;
       loadHistory();
     });
+    const name = el("th", "", [el("strong", "", yacht.name), el("small", "", yacht.vessel_number)]);
+    name.scope = "row";
     return el("tr", "", [
-      el("td", "", `${yacht.name} (${yacht.vessel_number})`),
-      el("td", "", [el("span", `badge ${yacht.mint_address ? "badge-ok" : "badge-muted"}`, yacht.mint_address ? "토큰 ✔" : "미발행")]),
-      el("td", "", `${yacht.today_departures_count}회`),
-      el("td", "", [el("span", "mono", yacht.id)]),
+      name,
+      el("td", yacht.mint_address ? "" : "is-missing", yacht.mint_address ? "발행됨" : "미발행"),
+      el("td", "figure", `${yacht.today_departures_count}회`),
+      el("td", "", [el("code", "", yacht.id)]),
       el("td", "", [pick]),
     ]);
   });
-  const head = el("tr", "", ["요트", "토큰", "오늘 출항", "요트 ID", ""].map((t) => el("th", "", t)));
-  tableEl.replaceChildren(el("div", "table-wrap", [el("table", "", [el("thead", "", [head]), el("tbody", "", rows)])]));
+  const head = el("tr", "", ["요트", "토큰", "오늘 출항", "요트 ID", "작업"].map((label) => {
+    const th = el("th", "", label);
+    th.scope = "col";
+    return th;
+  }));
+  // 좁은 화면에서는 표를 행 단위 카드로 쌓아요. 키보드로 스크롤할 수 있게 tabindex 를 둡니다.
+  const wrap = el("div", "table-wrap", [el("table", "", [el("thead", "", [head]), el("tbody", "", rows)])]);
+  wrap.tabIndex = 0;
+  wrap.setAttribute("role", "region");
+  wrap.setAttribute("aria-labelledby", "registry-title");
+  tableEl.replaceChildren(wrap);
 }
 
 async function bootstrap() {
@@ -51,4 +62,8 @@ async function bootstrap() {
   await renderYachtTable(loadHistory);
 }
 
-bootstrap().catch((error) => setStatus(error.message || String(error), "error"));
+tableEl.append(el("p", "muted", "등록된 요트를 불러오는 중이에요."));
+bootstrap().catch((error) => {
+  tableEl.replaceChildren();
+  setStatus(error.message || String(error), "error");
+});
