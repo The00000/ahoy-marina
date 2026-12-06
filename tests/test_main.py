@@ -201,7 +201,7 @@ class YachtApiTests(unittest.TestCase):
 
         for method, path in (
             ("get", "/"), ("get", "/admin"), ("get", "/yachts"), ("get", "/me"),
-            ("get", f"/departures/{dep['id']}/verify"), ("get", "/verify/not-a-hex-id"),
+            ("get", "/verify/not-a-hex-id"),
             ("post", f"/yachts/{yacht_id}/departures"),
         ):
             with self.subTest(path=path):
@@ -226,37 +226,6 @@ class YachtApiTests(unittest.TestCase):
             self.client.post(f"/yachts/{yacht_id}/departures", json={"passenger_count": 2, "checks": {"a": True}})
         self.assertEqual(storage.list_yachts(self.data_dir, today="2026-12-06")[0]["today_departures_count"], 1)
         self.assertEqual(storage.list_yachts(self.data_dir, today="2026-12-05")[0]["today_departures_count"], 0)
-
-    def test_verify_compares_db_original_with_chain_hash(self):
-        """대조는 DB 원본 재계산 해시를 체인 Memo 해시와 비교합니다."""
-        yacht_id = self.register_yacht().json()["id"]
-        dep = self.create_departure(yacht_id)
-
-        with patch("app.main.read_recorded_hash", return_value=dep["sha256"]) as read:
-            ok = self.client.get(f"/departures/{dep['id']}/verify").json()
-        read.assert_called_once_with(yacht_id, "SigDeparture111")
-        self.assertTrue(ok["match"])
-        self.assertEqual(ok["recomputed_sha256"], dep["sha256"])
-
-        with patch("app.main.read_recorded_hash", return_value="0" * 64):
-            self.assertFalse(self.client.get(f"/departures/{dep['id']}/verify").json()["match"])
-
-        # DB 원본이 조작되면 DB 의 sha256 칸과 상관없이 체인 값과 달라집니다.
-        with closing(sqlite3.connect(self.data_dir / "app.db")) as db, db:
-            db.execute("UPDATE departures SET canonical_json = replace(canonical_json, '5', '6')")
-        with patch("app.main.read_recorded_hash", return_value=dep["sha256"]):
-            self.assertFalse(self.client.get(f"/departures/{dep['id']}/verify").json()["match"])
-
-    def test_verify_without_chain_record_and_missing(self):
-        """체인 기록이 없으면 체인을 조회하지 않고 불일치, 없는 기록은 404 입니다."""
-        yacht_id = self.register_yacht().json()["id"]
-        dep = self.create_departure(yacht_id, signature=None)
-        with patch("app.main.read_recorded_hash") as read:
-            result = self.client.get(f"/departures/{dep['id']}/verify").json()
-        read.assert_not_called()
-        self.assertIsNone(result["chain_sha256"])
-        self.assertFalse(result["match"])
-        self.assertEqual(self.client.get("/departures/missing/verify").status_code, 404)
 
     def test_list_yachts_and_departure_checklist_flow(self):
         """요트 목록 조회와 출항 체크리스트 박제·대조용 JSON 저장이 동작합니다."""

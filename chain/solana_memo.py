@@ -284,7 +284,7 @@ def send_memo(yacht_id: str, sha256_hex: str, rpc: SolanaRpc | None = None,
 
     순서: 지갑 읽기 → 최근 blockhash 받기 → Memo 트랜잭션 만들기·서명 → 보내기
 
-    ``chain.record_hash`` 와 ``chain/try_devnet.py`` 가 호출합니다. ``record_hash`` 와
+    ``chain.record_hash`` 와 ``chain/devnet_check.py`` 가 호출합니다. ``record_hash`` 와
     달리 오류를 삼키지 않고 그대로 던집니다.
 
     Args:

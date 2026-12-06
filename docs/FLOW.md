@@ -116,7 +116,7 @@ A == B → 그때 그 파일 그대로 ✅      A != B → 바뀐 파일 ❌
 | `chain/solana_token.py` | 요트 토큰 발행 | `mint_yacht_token`, `build_yacht_token_transaction` |
 | `chain/solana_memo.py` | 지갑, RPC, Memo | `load_keypair`, `SolanaRpc`, `send_memo`, `read_memo` |
 | `chain/keygen.py` | 지갑 파일 만들기 (1번만) | `main` |
-| `chain/try_devnet.py` | devnet 연결 수동 확인 | `main` |
+| `chain/devnet_check.py` | 실행 중인 서버로 devnet 쓰기·읽기 점검 | `main` |
 
 ## 6. Solana 용어 짧은 풀이
 

@@ -6,10 +6,10 @@
   3. GET  /yachts/{id}            요트 정보 + 서류 목록(해시, 시각) 조회
   4. GET  /                       현장 출항 앱(app/index.html) — 선장·현장 담당용 모바일 화면 3개
   5. GET  /admin                  마리나 관리자 사이트(app/admin.html) — 요트 등록·서류·이력
-  6. GET  /departures/{id}/verify DB 원본으로 해시 재계산 → 체인 Memo 해시와 대조
+  6. GET  /verify/{id}             공개 확인 페이지 — 로그인 없이, 보는 사람의 브라우저가 해시 재계산·체인 대조
 
-블록체인 코드는 전부 chain/ 폴더에 있고, 이 파일은 chain 의 함수 세 개
-(create_yacht_token, record_hash, read_recorded_hash)만 부릅니다. 그래서 나중에 chain/ 내부를
+블록체인 코드는 전부 chain/ 폴더에 있고, 이 파일은 chain 의 함수 두 개
+(create_yacht_token, record_hash)만 부릅니다. 그래서 나중에 chain/ 내부를
 Rust 등으로 바꿔도 이 파일은 고칠 필요가 없습니다.
 
 app/ 의 역할 분담:
@@ -37,7 +37,7 @@ import segno
 
 from app import auth, storage
 # app/ 이 아는 chain 함수는 이 두 개뿐 (chain/__init__.py)
-from chain import create_yacht_token, read_recorded_hash, record_hash
+from chain import create_yacht_token, record_hash
 
 # 로그인 없이 볼 수 있는 경로: 공개 확인 페이지, 그 페이지가 읽는 원본, QR, 정적 파일.
 # 쓰기와 직원·관리자 화면은 계속 Basic Auth 로 잠급니다.
@@ -222,31 +222,6 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
         shortcut: 계정이 Basic Auth 하나뿐이라 그 아이디를 그대로 돌려줌, 다중 계정이 생기면 요청 헤더에서 읽도록 변경.
         """
         return {"username": app.state.basic_auth[0]}
-
-    @app.get("/departures/{departure_id}/verify")
-    def verify_departure(departure_id: str) -> dict:
-        """``GET /departures/{id}/verify`` : "원본과 대조".
-
-        DB 에 저장된 원본(``canonical_json``)으로 SHA-256 을 다시 계산하고, 체인 Memo 에
-        기록된 해시와 비교합니다. DB 의 ``sha256`` 칸이 아니라 체인 값과 비교해야
-        DB 가 통째로 조작돼도 잡아낼 수 있습니다.
-
-        Returns:
-            ``{recomputed_sha256, chain_sha256, tx_signature, match}``.
-            체인에서 못 읽으면 ``chain_sha256`` 은 ``None``, ``match`` 는 ``False``.
-        """
-        departure = storage.find_departure(data_dir, departure_id)
-        if departure is None:
-            raise HTTPException(status_code=404, detail="출항 기록을 찾을 수 없습니다.")
-        recomputed = hashlib.sha256(departure["canonical_json"].encode("utf-8")).hexdigest()
-        signature = departure["tx_signature"]
-        chain_sha256 = read_recorded_hash(departure["yacht_id"], signature) if signature else None
-        return {
-            "recomputed_sha256": recomputed,
-            "chain_sha256": chain_sha256,
-            "tx_signature": signature,
-            "match": chain_sha256 is not None and chain_sha256 == recomputed,
-        }
 
     @app.get("/yachts")
     def list_yachts_endpoint() -> list[dict]:

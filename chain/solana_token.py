@@ -187,7 +187,7 @@ def mint_yacht_token(
     순서: 지갑 읽기 → 새 mint 키 생성 → rent 보증금 조회 → blockhash 받기
     → 트랜잭션 만들기·서명 → 보내기
 
-    ``chain.create_yacht_token`` 과 ``chain/try_devnet.py`` 가 호출합니다.
+    ``chain.create_yacht_token`` 과 ``chain/devnet_check.py`` 가 호출합니다.
     mint 키는 이 트랜잭션 서명에만 쓰고 버립니다 (발행 권한을 지웠으니 더 쓸 일이 없습니다).
 
     Args:

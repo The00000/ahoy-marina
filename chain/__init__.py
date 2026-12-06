@@ -2,7 +2,7 @@
 
     app/main.py register_yacht ──▶ create_yacht_token(yacht_id) ──▶ solana_token.mint_yacht_token
     app/main.py upload_document ─▶ record_hash(yacht_id, hash)  ──▶ solana_memo.send_memo
-    app/main.py verify_departure ─▶ read_recorded_hash(yacht_id, sig) ─▶ solana_memo.read_memo
+    chain/devnet_check.py ──────▶ read_recorded_hash(yacht_id, sig) ─▶ solana_memo.read_memo
 
 공통 규칙:
   - 지갑 파일(/secrets/solana-devnet.json)이 없으면 아무것도 안 하고 None

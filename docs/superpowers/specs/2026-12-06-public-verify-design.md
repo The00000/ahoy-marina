@@ -23,7 +23,7 @@
 - 공개 경로: `GET /verify/{id}`, `GET /public/departures/{id}`, `GET /verify/{id}/qr.svg`, `/static/*`. 나머지는 Basic Auth 유지.
 - 공개 API 는 원본 JSON, 해시, 서명, 요트 이름·선박번호, 기록 시각만 준다. 점검자 이름은 원본 JSON 안에 남은 옛 기록에서만 보인다.
 - QR 은 `segno`(순수 Python) 로 서버에서 SVG 로 만든다.
-- 기존 서버 대조 `GET /departures/{id}/verify` 는 직원 화면용으로 둔다.
+- 서버 대조 `GET /departures/{id}/verify` 는 없앤다. 판정은 공개 페이지의 브라우저만 한다.
 
 ## 빌더 몫
 문구, 공개 페이지 배치, devnet RPC 주소(공개 기본값 `https://api.devnet.solana.com`).

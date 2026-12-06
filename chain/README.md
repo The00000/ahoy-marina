@@ -19,8 +19,10 @@ upload   → app: SHA-256 → chain.record_hash → Memo tx on Solana devnet →
 ```bash
 # 1. create the wallet (prints only the public key)
 docker compose run --rm -v /home/to/ahoy-secrets:/out ahoy-marina python -m chain.keygen /out/solana-devnet.json
-# 2. fund it, record one test hash and mint one test yacht token (prints signatures and explorer links)
-docker compose run --rm ahoy-marina python -m chain.try_devnet --airdrop
+# 2. fund the printed wallet at https://faucet.solana.com (Devnet), then start the app
+docker compose up -d
+# 3. end-to-end check: yacht token, document memo, departure memo, public re-hash (PASS/FAIL per step)
+docker compose exec ahoy-marina python -m chain.devnet_check
 ```
 
-If the airdrop is rate limited, fund the printed wallet at https://faucet.solana.com and rerun without `--airdrop`.
+The check leaves one yacht named `점검용-devnet` and its records in the DB and on devnet.
