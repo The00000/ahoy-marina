@@ -7,10 +7,12 @@ HTTP 는 모르므로 "없음"은 ``None``/``False`` 로 알리고, 상태 코�
 커밋(예외면 롤백)한 다음 연결을 닫는다는 뜻입니다.
 """
 
+import json
 import os
 import sqlite3
 import uuid
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -79,6 +81,21 @@ def initialize_storage(data_dir: Path) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_documents_yacht_created
                 ON documents(yacht_id, created_at);
+            CREATE TABLE IF NOT EXISTS departures (
+                id TEXT PRIMARY KEY,
+                yacht_id TEXT NOT NULL REFERENCES yachts(id) ON DELETE CASCADE,
+                inspector_name TEXT NOT NULL DEFAULT '',
+                passenger_count INTEGER NOT NULL,
+                checks_json TEXT NOT NULL,
+                manifest_file_name TEXT,
+                manifest_file_sha256 TEXT,
+                canonical_json TEXT NOT NULL,
+                sha256 TEXT NOT NULL,
+                tx_signature TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_departures_yacht_created
+                ON departures(yacht_id, created_at);
             """
         )
         columns = {row["name"] for row in connection.execute("PRAGMA table_info(yachts)")}
@@ -204,3 +221,124 @@ def find_yacht_history(data_dir: Path, yacht_id: str) -> dict | None:
             (yacht_id,),
         ).fetchall()
     return {**dict(yacht), "documents": [dict(document) for document in documents]}
+
+
+def _departure_row_to_dict(row: sqlite3.Row) -> dict:
+    """``departures`` 행을 API 응답용 딕셔너리로 변환합니다."""
+    return {
+        "id": row["id"],
+        "yacht_id": row["yacht_id"],
+        "inspector_name": row["inspector_name"],
+        "passenger_count": row["passenger_count"],
+        "checks": json.loads(row["checks_json"]),
+        "manifest_file_name": row["manifest_file_name"],
+        "manifest_file_sha256": row["manifest_file_sha256"],
+        "canonical_json": row["canonical_json"],
+        "sha256": row["sha256"],
+        "tx_signature": row["tx_signature"],
+        "created_at": row["created_at"],
+    }
+
+
+def _iso_date_utc(timestamp: str) -> str:
+    """ISO 8601 시각 문자열에서 UTC 기준 날짜(YYYY-MM-DD)를 뽑습니다."""
+    try:
+        parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone(timezone.utc)
+        return parsed.date().isoformat()
+    except ValueError:
+        return timestamp[:10]
+
+
+def list_yachts(data_dir: Path, today_utc: str | None = None) -> list[dict]:
+    """등록된 모든 요트 목록과 오늘 출항 건수·최근 출항 기록을 조회합니다.
+
+    Args:
+        data_dir: 데이터 폴더.
+        today_utc: 기준 UTC 날짜(YYYY-MM-DD). 생략하면 현재 UTC 날짜를 씁니다.
+
+    Returns:
+        최신 등록순 요트 딕셔너리 목록.
+    """
+    target_date = today_utc or datetime.now(timezone.utc).date().isoformat()
+    with closing(connect(data_dir / "app.db")) as connection:
+        yachts = connection.execute(
+            "SELECT id, name, vessel_number, owner_name, created_at, mint_address "
+            "FROM yachts ORDER BY created_at DESC, id DESC"
+        ).fetchall()
+        departures = connection.execute(
+            "SELECT * FROM departures ORDER BY created_at DESC, id DESC"
+        ).fetchall()
+
+    by_yacht: dict[str, list[dict]] = {}
+    for row in departures:
+        item = _departure_row_to_dict(row)
+        by_yacht.setdefault(item["yacht_id"], []).append(item)
+
+    result = []
+    for yacht in yachts:
+        yacht_dict = dict(yacht)
+        deps = by_yacht.get(yacht_dict["id"], [])
+        today_count = sum(1 for dep in deps if _iso_date_utc(dep["created_at"]) == target_date)
+        yacht_dict["today_departures_count"] = today_count
+        yacht_dict["latest_departure"] = deps[0] if deps else None
+        result.append(yacht_dict)
+    return result
+
+
+def insert_departure(
+    data_dir: Path,
+    departure_id: str,
+    yacht_id: str,
+    inspector_name: str,
+    passenger_count: int,
+    checks_json: str,
+    manifest_file_name: str | None,
+    manifest_file_sha256: str | None,
+    canonical_json: str,
+    sha256: str,
+    created_at: str,
+) -> None:
+    """``departures`` 테이블에 출항 전 체크리스트 1건을 저장합니다."""
+    with closing(connect(data_dir / "app.db")) as connection, connection:
+        connection.execute(
+            "INSERT INTO departures "
+            "(id, yacht_id, inspector_name, passenger_count, checks_json, "
+            "manifest_file_name, manifest_file_sha256, canonical_json, sha256, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                departure_id,
+                yacht_id,
+                inspector_name,
+                passenger_count,
+                checks_json,
+                manifest_file_name,
+                manifest_file_sha256,
+                canonical_json,
+                sha256,
+                created_at,
+            ),
+        )
+
+
+def set_departure_tx_signature(data_dir: Path, departure_id: str, tx_signature: str) -> None:
+    """온체인 Memo 기록에 성공한 트랜잭션 서명을 저장합니다."""
+    with closing(connect(data_dir / "app.db")) as connection, connection:
+        connection.execute(
+            "UPDATE departures SET tx_signature = ? WHERE id = ?",
+            (tx_signature, departure_id),
+        )
+
+
+def find_yacht_departures(data_dir: Path, yacht_id: str) -> list[dict] | None:
+    """특정 요트의 출항 체크리스트 이력을 최신순으로 읽습니다. 없는 요트면 ``None``."""
+    with closing(connect(data_dir / "app.db")) as connection:
+        exists = connection.execute("SELECT 1 FROM yachts WHERE id = ?", (yacht_id,)).fetchone()
+        if exists is None:
+            return None
+        rows = connection.execute(
+            "SELECT * FROM departures WHERE yacht_id = ? ORDER BY created_at DESC, id DESC",
+            (yacht_id,),
+        ).fetchall()
+    return [_departure_row_to_dict(row) for row in rows]

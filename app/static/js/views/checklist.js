@@ -5,6 +5,7 @@
  * 안전·기상 안내를 체크하고 [체크 완료 → 박제]를 누르면 온체인 기록 단계로 넘깁니다.
  */
 
+import { USE_MOCK } from "../api/client.js";
 import { hashFile } from "../domain/canonical.js";
 
 function el(tag, className, text) {
@@ -122,13 +123,14 @@ export function renderChecklist(container, yacht, { onBack, onSubmitChecklist })
     list.append(row);
   }
 
-  // Mock 테스트용 체인 실패 시뮬레이션 옵션
+  // Mock 테스트용 체인 실패 시뮬레이션 옵션 (실제 백엔드 연결 시 숨김)
   const simWrap = el("label", "inline-input yacht-meta");
   const simCheck = el("input");
   simCheck.type = "checkbox";
   simCheck.name = "simulate_chain_failure";
   simWrap.append(simCheck, document.createTextNode("테스트: 체인 전송 실패 시뮬레이션 (로컬만 저장)"));
   simWrap.style.marginBottom = "1rem";
+  if (!USE_MOCK) simWrap.classList.add("hidden");
 
   const actions = el("div", "action-row");
   const submitBtn = el("button", "btn-primary", "체크 완료 → 박제");

@@ -6,9 +6,10 @@
  *
  * 필요한 백엔드 엔드포인트 계약:
  *   - GET  /yachts                     → 요트 목록 + today_departures_count
- *   - POST /yachts                     → 요트 등록 (기존 구현됨)
- *   - GET  /yachts/{id}                → 요트 정보 + documents + departures (확장)
- *   - POST /yachts/{id}/documents      → 서류 업로드 (기존 구현됨)
+ *   - POST /yachts                     → 요트 등록
+ *   - GET  /yachts/{id}                → 요트 정보 + documents
+ *   - GET  /yachts/{id}/departures     → 출항 체크리스트 이력
+ *   - POST /yachts/{id}/documents      → 서류 업로드
  *   - POST /yachts/{id}/departures     → 출항 체크리스트 저장 + record_hash() + tx_signature 반환
  */
 
@@ -21,7 +22,7 @@ import {
   resetMockDb,
 } from "./mock.js";
 
-export const USE_MOCK = true;
+export const USE_MOCK = false;
 
 async function requestJson(url, options = {}) {
   const response = await fetch(url, options);
@@ -39,7 +40,12 @@ export async function listYachts() {
 
 export async function getYachtHistory(yachtId) {
   if (USE_MOCK) return mockGetYachtHistory(yachtId);
-  return requestJson(`/yachts/${encodeURIComponent(yachtId)}`);
+  const encoded = encodeURIComponent(yachtId);
+  const [yacht, departures] = await Promise.all([
+    requestJson(`/yachts/${encoded}`),
+    requestJson(`/yachts/${encoded}/departures`),
+  ]);
+  return { ...yacht, departures };
 }
 
 export async function registerYacht(payload) {

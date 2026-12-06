@@ -163,6 +163,78 @@ class YachtApiTests(unittest.TestCase):
         self.assertIn("document-form", response.text)
         self.assertIn("loadHistory", response.text)
 
+    def test_list_yachts_and_departure_checklist_flow(self):
+        """요트 목록 조회와 출항 체크리스트 박제·대조용 JSON 저장이 동작합니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        yachts_before = self.client.get("/yachts").json()
+        self.assertEqual(len(yachts_before), 1)
+        self.assertEqual(yachts_before[0]["today_departures_count"], 0)
+        self.assertIsNone(yachts_before[0]["latest_departure"])
+
+        payload = {
+            "inspector_name": "김선장",
+            "passenger_count": 5,
+            "checks": {"신분증": True, "구명조끼": True, "안전안내": True, "기상안내": True},
+        }
+        with patch("app.main.record_hash", return_value="SigDeparture111") as record:
+            dep_res = self.client.post(f"/yachts/{yacht_id}/departures", json=payload)
+
+        self.assertEqual(dep_res.status_code, 201)
+        dep = dep_res.json()
+        expected_hash = hashlib.sha256(dep["canonical_json"].encode("utf-8")).hexdigest()
+        self.assertEqual(dep["sha256"], expected_hash)
+        self.assertEqual(dep["tx_signature"], "SigDeparture111")
+        record.assert_called_once_with(yacht_id, expected_hash)
+
+        yachts_after = self.client.get("/yachts").json()
+        self.assertEqual(yachts_after[0]["today_departures_count"], 1)
+        self.assertEqual(yachts_after[0]["latest_departure"]["id"], dep["id"])
+
+        departures = self.client.get(f"/yachts/{yacht_id}/departures").json()
+        self.assertEqual(len(departures), 1)
+        self.assertEqual(departures[0]["tx_signature"], "SigDeparture111")
+
+    def test_departure_saves_locally_when_chain_record_fails(self):
+        """온체인 기록이 실패(None)해도 출항 기록은 저장되고 ``tx_signature`` 만 비워집니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        with patch("app.main.record_hash", return_value=None):
+            res = self.client.post(
+                f"/yachts/{yacht_id}/departures",
+                json={
+                    "inspector_name": "박선장",
+                    "passenger_count": 3,
+                    "checks": {"신분증": True, "구명조끼": True},
+                },
+            )
+        self.assertEqual(res.status_code, 201)
+        self.assertIsNone(res.json()["tx_signature"])
+        saved = self.client.get(f"/yachts/{yacht_id}/departures").json()
+        self.assertEqual(len(saved), 1)
+        self.assertIsNone(saved[0]["tx_signature"])
+
+    def test_departure_validation_and_missing_yacht(self):
+        """없는 요트(404) 또는 미체크 항목/인원 오류(422)를 거절합니다."""
+        missing = self.client.post(
+            "/yachts/missing/departures",
+            json={"passenger_count": 2, "checks": {"신분증": True}},
+        )
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(self.client.get("/yachts/missing/departures").status_code, 404)
+
+        yacht_id = self.register_yacht().json()["id"]
+        unchecked = self.client.post(
+            f"/yachts/{yacht_id}/departures",
+            json={"passenger_count": 2, "checks": {"신분증": True, "구명조끼": False}},
+        )
+        self.assertEqual(unchecked.status_code, 422)
+
+    def test_static_assets_are_served_with_auth(self):
+        """정적 JS/CSS 자산이 Basic 인증 후 정상 서빙됩니다."""
+        css = self.client.get("/static/css/main.css")
+        js = self.client.get("/static/js/app.js")
+        self.assertEqual(css.status_code, 200)
+        self.assertEqual(js.status_code, 200)
+
 
 class BasicAuthTests(unittest.TestCase):
     """HTTP Basic 로그인 테스트."""
@@ -259,6 +331,40 @@ class MigrationTests(unittest.TestCase):
             connection.close()
         self.assertIn("mint_address", columns)
         self.assertEqual(row, ("y1", None))
+
+    def test_creates_departures_table_on_existing_database(self):
+        """예전 DB 를 열어 초기화해도 ``departures`` 테이블이 생성됩니다."""
+        from app.storage import initialize_storage, insert_departure, find_yacht_departures
+
+        with tempfile.TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            connection = sqlite3.connect(data_dir / "app.db")
+            connection.execute(
+                "CREATE TABLE yachts (id TEXT PRIMARY KEY, name TEXT NOT NULL, "
+                "vessel_number TEXT NOT NULL, owner_name TEXT NOT NULL, created_at TEXT NOT NULL)"
+            )
+            connection.execute("INSERT INTO yachts VALUES ('y1', 'ABC호', 'BS-1', '김선장', '2026-12-06T01:00:00+00:00')")
+            connection.commit()
+            connection.close()
+
+            initialize_storage(data_dir)
+            insert_departure(
+                data_dir=data_dir,
+                departure_id="d1",
+                yacht_id="y1",
+                inspector_name="김선장",
+                passenger_count=5,
+                checks_json='{"신분증":true,"구명조끼":true}',
+                manifest_file_name=None,
+                manifest_file_sha256=None,
+                canonical_json='{"id":"d1"}',
+                sha256="a" * 64,
+                created_at="2026-12-06T02:00:00+00:00",
+            )
+            deps = find_yacht_departures(data_dir, "y1")
+        self.assertEqual(len(deps), 1)
+        self.assertEqual(deps[0]["passenger_count"], 5)
+        self.assertIsNone(deps[0]["tx_signature"])
 
 
 if __name__ == "__main__":

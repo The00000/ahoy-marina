@@ -17,7 +17,9 @@ app/ 의 역할 분담:
 """
 
 import hashlib
+import json
 import os
+import re
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -25,6 +27,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from app import auth, storage
@@ -78,6 +81,30 @@ class YachtCreate(BaseModel):
         return value
 
 
+class DepartureCreate(BaseModel):
+    """출항 전 체크리스트(``POST /yachts/{yacht_id}/departures``) 요청 스키마."""
+
+    inspector_name: str = Field(default="", max_length=100)
+    passenger_count: int = Field(ge=1, le=200)
+    checks: dict[str, bool] = Field(min_length=1)
+    manifest_file_name: str | None = Field(default=None, max_length=255)
+    manifest_file_sha256: str | None = Field(default=None)
+
+    @field_validator("inspector_name")
+    @classmethod
+    def clean_inspector_name(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("manifest_file_sha256")
+    @classmethod
+    def validate_optional_sha256(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", value):
+            raise ValueError("SHA-256 해시 형식이 올바르지 않습니다.")
+        return value.lower()
+
+
 def now_utc() -> str:
     """현재 시각을 UTC ISO 8601 문자열로 돌려줍니다.
 
@@ -118,6 +145,9 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
 
     app = FastAPI(title="Ahoy Marina", lifespan=lifespan)
     app.state.data_dir = data_dir
+    static_dir = Path(__file__).with_name("static")
+    if static_dir.is_dir():
+        app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
     @app.middleware("http")
     async def require_basic_auth(request: Request, call_next):
@@ -150,6 +180,11 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
             HTML 문서 문자열. 요청마다 파일을 새로 읽습니다.
         """
         return Path(__file__).with_name("index.html").read_text(encoding="utf-8")
+
+    @app.get("/yachts")
+    def list_yachts_endpoint() -> list[dict]:
+        """``GET /yachts`` : 등록된 요트 목록과 오늘 출항 건수를 돌려줍니다."""
+        return storage.list_yachts(data_dir)
 
     @app.post("/yachts", status_code=201)
     def register_yacht(payload: YachtCreate) -> dict:
@@ -269,6 +304,70 @@ def create_app(data_dir: Path = DEFAULT_DATA_DIR, auth_file: Path = DEFAULT_AUTH
         if history is None:
             raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
         return history
+
+    @app.get("/yachts/{yacht_id}/departures")
+    def yacht_departures(yacht_id: str) -> list[dict]:
+        """``GET /yachts/{yacht_id}/departures`` : 출항 체크리스트 이력을 최신순으로 조회합니다."""
+        departures = storage.find_yacht_departures(data_dir, yacht_id)
+        if departures is None:
+            raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
+        return departures
+
+    @app.post("/yachts/{yacht_id}/departures", status_code=201)
+    def create_departure(yacht_id: str, payload: DepartureCreate) -> dict:
+        """``POST /yachts/{yacht_id}/departures`` : 출항 체크리스트를 저장하고 해시를 온체인에 기록합니다."""
+        if not storage.yacht_exists(data_dir, yacht_id):
+            raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
+        if not all(payload.checks.values()):
+            raise HTTPException(status_code=422, detail="모든 안전 체크 항목을 완료해 주세요.")
+
+        departure_id = uuid.uuid4().hex
+        created_at = now_utc()
+        checks_json = json.dumps(payload.checks, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        canonical_obj = {
+            "schema": "ahoy:departure:v1",
+            "yacht_id": yacht_id,
+            "inspector_name": payload.inspector_name,
+            "passenger_count": payload.passenger_count,
+            "checks": payload.checks,
+            "manifest_file_name": payload.manifest_file_name,
+            "manifest_file_sha256": payload.manifest_file_sha256,
+            "created_at": created_at,
+        }
+        canonical_json = json.dumps(canonical_obj, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        digest = hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
+
+        storage.insert_departure(
+            data_dir=data_dir,
+            departure_id=departure_id,
+            yacht_id=yacht_id,
+            inspector_name=payload.inspector_name,
+            passenger_count=payload.passenger_count,
+            checks_json=checks_json,
+            manifest_file_name=payload.manifest_file_name,
+            manifest_file_sha256=payload.manifest_file_sha256,
+            canonical_json=canonical_json,
+            sha256=digest,
+            created_at=created_at,
+        )
+
+        tx_signature = record_hash(yacht_id, digest)
+        if tx_signature:
+            storage.set_departure_tx_signature(data_dir, departure_id, tx_signature)
+
+        return {
+            "id": departure_id,
+            "yacht_id": yacht_id,
+            "inspector_name": payload.inspector_name,
+            "passenger_count": payload.passenger_count,
+            "checks": payload.checks,
+            "manifest_file_name": payload.manifest_file_name,
+            "manifest_file_sha256": payload.manifest_file_sha256,
+            "canonical_json": canonical_json,
+            "sha256": digest,
+            "tx_signature": tx_signature,
+            "created_at": created_at,
+        }
 
     return app
 
