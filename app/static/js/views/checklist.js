@@ -8,10 +8,10 @@
 import { el } from "./dom.js";
 
 const ITEMS = [
-  { name: "manifest_checked", text: "승선신고서 확인", hint: "탑승 인원과 신고서 인원 일치" },
+  { name: "manifest_checked", text: "승선신고서 확인", hint: "선원까지 실제로 탄 인원과 일치" },
   { name: "id_verified", text: "신분증 확인", hint: "승선자 전원 신분증 대조" },
   { name: "lifejacket_worn", text: "구명조끼 전원 착용", hint: "어린이용 사이즈 포함" },
-  { name: "safety_weather_briefed", text: "안전·기상 안내", hint: "비상 절차와 오늘 기상 안내" },
+  { name: "safety_weather_briefed", text: "안전·기상 안내", hint: "기상, 점검 결과, 구명조끼·소화기 위치와 사용법, 비상 대처, 선내 질서" },
 ];
 
 /**
@@ -20,9 +20,8 @@ const ITEMS = [
  * @param {{ onSubmitChecklist: (payload: object) => Promise<void> }} handlers
  */
 export function renderChecklist(container, yacht, { onSubmitChecklist }) {
-  let passengers = 5;
+  let passengers = Math.min(5, yacht.capacity);
   const checkboxes = {};
-
 
   const progressBar = el("progress", "progress-bar");
   progressBar.max = ITEMS.length;
@@ -51,11 +50,22 @@ export function renderChecklist(container, yacht, { onSubmitChecklist }) {
     button.type = "button";
     button.setAttribute("aria-label", delta > 0 ? "인원 늘리기" : "인원 줄이기");
     button.addEventListener("click", () => {
-      passengers = Math.min(200, Math.max(1, passengers + delta));
-      counterOut.textContent = `${passengers}명`;
+      passengers += delta;
+      updateCounter();
     });
     return button;
   }
+  const minus = counterButton("−", -1);
+  const plus = counterButton("+", 1);
+  const limit = el("small", "");
+  function updateCounter() {
+    counterOut.textContent = `${passengers}명`;
+    minus.disabled = passengers <= 1;
+    plus.disabled = passengers >= yacht.capacity;
+    limit.textContent = plus.disabled ? `정원 ${yacht.capacity}명이 찼어요` : `정원 ${yacht.capacity}명`;
+    limit.className = plus.disabled ? "is-missing" : "";
+  }
+  updateCounter();
 
   const form = el("form");
   const checks = el("div", "checklist");
@@ -72,7 +82,7 @@ export function renderChecklist(container, yacht, { onSubmitChecklist }) {
     ]);
     const row = el("div", "check-row", [label]);
     if (item.name === "manifest_checked") {
-      const counter = el("div", "counter", [el("span", "counter-label", "승선 인원"), counterButton("−", -1), counterOut, counterButton("+", 1)]);
+      const counter = el("div", "counter", [el("span", "counter-label", ["승선 인원(선원 포함)", limit]), minus, counterOut, plus]);
       counter.setAttribute("role", "group");
       counter.setAttribute("aria-label", "승선 인원");
       row.append(counter);
@@ -83,7 +93,7 @@ export function renderChecklist(container, yacht, { onSubmitChecklist }) {
   form.append(
     checks,
     el("div", "checklist-action", [
-      el("p", "privacy-note", "이름 같은 개인정보는 받지 않아요. 인원과 점검 결과만 저장하고, 체인에는 지문(해시)만 올라가요."),
+      el("p", "privacy-note", "이름 같은 개인정보는 받지 않아요. 저장하면 나중에 고칠 수 없어요."),
       submitBtn,
     ])
   );
@@ -113,7 +123,7 @@ export function renderChecklist(container, yacht, { onSubmitChecklist }) {
         el("h1", "", `${yacht.name} 출항 전 점검`),
         el("p", "yacht-meta", [
           el("span", "", yacht.vessel_number),
-          el("span", "", yacht.mint_address ? "토큰 발행됨" : "토큰 미발행"),
+          el("span", "", `정원 ${yacht.capacity}명`),
         ]),
       ]),
       progress,

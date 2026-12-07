@@ -1,17 +1,18 @@
 /**
- * ① 요트 목록 화면: 요트마다 토큰 발행 여부, 오늘 출항 수, 큰 [출항 준비] 버튼.
+ * ① 요트 목록 화면: 지금 바다에 몇 척·몇 명인지, 요트마다 [출항 준비] 또는 [입항] 버튼.
  */
 
 import { el } from "./dom.js";
+import { atSeaFirst, seaStatus, seaSummary } from "./seaStatus.js";
 
 /**
  * @param {HTMLElement} container
  * @param {Array<object>} yachts
- * @param {{ onStartChecklist: (yacht: object) => void }} handlers
+ * @param {{ onStartChecklist: (yacht: object) => void, onArrive: (yacht: object, button: HTMLButtonElement) => void }} handlers
  */
-export function renderYachtList(container, yachts, { onStartChecklist }) {
+export function renderYachtList(container, yachts, { onStartChecklist, onArrive }) {
   container.replaceChildren(
-    el("div", "screen-title", [el("h1", "", "오늘 출항할 요트"), el("p", "", "요트를 고르고 출항 전 안전 점검을 시작하세요.")])
+    el("div", "screen-title", [el("h1", "", "오늘 출항할 요트"), el("p", "", "출항 전에 안전을 점검하고, 돌아오면 입항을 눌러 주세요.")])
   );
 
   if (!yachts.length) {
@@ -24,28 +25,26 @@ export function renderYachtList(container, yachts, { onStartChecklist }) {
   }
 
   const list = el("ul", "yacht-list");
-  for (const yacht of yachts) {
-    const prepareBtn = el("button", "btn", "출항 준비");
-    prepareBtn.setAttribute("aria-label", `${yacht.name} 출항 준비`);
-    prepareBtn.type = "button";
-    prepareBtn.addEventListener("click", () => onStartChecklist(yacht));
+  for (const yacht of atSeaFirst(yachts)) {
+    const out = yacht.at_sea;
+    const action = el("button", "btn", out ? "입항" : "출항 준비");
+    action.setAttribute("aria-label", `${yacht.name} ${action.textContent}`);
+    action.type = "button";
+    action.disabled = !out && !yacht.capacity;
+    action.addEventListener("click", () => (out ? onArrive(yacht, action) : onStartChecklist(yacht)));
+    const stats = out
+      ? [el("dt", "", "승선 / 정원"), el("dd", "", [el("strong", "figure", String(out.passenger_count)), `/ ${out.capacity}명`])]
+      : [el("dt", "", "오늘 출항"), el("dd", "", [el("strong", "figure", String(yacht.today_departures_count ?? 0)), "회"])];
+    const meta = [el("span", "", yacht.vessel_number)];
+    if (!out && yacht.capacity) meta.push(el("span", "", `정원 ${yacht.capacity}명`));
+    meta.push(seaStatus(yacht));
     list.append(
       el("li", "yacht-row", [
-        el("div", "yacht-name", [
-          el("h2", "", yacht.name),
-          el("p", "yacht-meta", [
-            el("span", "", yacht.vessel_number),
-            el("span", "", `선주 ${yacht.owner_name}`),
-            el("span", yacht.mint_address ? "" : "is-missing", yacht.mint_address ? "토큰 발행됨" : "토큰 미발행"),
-          ]),
-        ]),
-        el("dl", "yacht-stats", [
-          el("dt", "", "오늘 출항"),
-          el("dd", "", [el("strong", "figure", String(yacht.today_departures_count ?? 0)), "회"]),
-        ]),
-        prepareBtn,
+        el("div", "yacht-name", [el("h2", "", yacht.name), el("p", "yacht-meta", meta)]),
+        el("dl", "yacht-stats", stats),
+        action,
       ])
     );
   }
-  container.append(list);
+  container.append(seaSummary(yachts), list);
 }

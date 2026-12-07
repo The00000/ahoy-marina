@@ -1,4 +1,4 @@
-"""실행 중인 서버로 요트 토큰·서류·출항 기록을 실제 devnet 에 쓰고, 체인에서 다시 읽어 대조합니다.
+"""실행 중인 서버로 요트 토큰·서류·출항·입항 기록을 실제 devnet 에 쓰고, 체인에서 다시 읽어 대조합니다.
 
 사용법 (서버에서): docker compose exec ahoy-marina python -m chain.devnet_check [BASE_URL]
   - BASE_URL 기본값 http://127.0.0.1:8000, 로그인 정보는 AHOY_BASIC_AUTH_FILE(/secrets/basic-auth.txt)
@@ -57,28 +57,33 @@ def main(argv: list[str]) -> int:
     check("잠금: 로그인 없이 요트 등록 401", public.post("/yachts", json={}).status_code == 401)
 
     # 요트 등록 → 토큰 발행
-    yacht = staff.post("/yachts", json={"name": "점검용-devnet", "vessel_number": "CHECK-001", "owner_name": "점검"}).json()
+    # 같은 선박번호는 거절되므로 실행할 때마다 다른 번호를 씁니다.
+    body = {"name": "점검용-devnet", "vessel_number": f"CHECK-{int(time.time())}", "owner_name": "점검", "capacity": 4}
+    yacht = staff.post("/yachts", json=body).json()
     mint = yacht.get("mint_address")
     if check("요트 등록 + 토큰 발행", bool(mint), f"yacht={yacht.get('id')} mint={mint}"):
         account = until(lambda: rpc("getAccountInfo", [mint, {"encoding": "jsonParsed"}]).get("result", {}).get("value"))
         check("체인: 토큰 mint 계정 존재", bool(account))
+    check("등록: 같은 선박번호 409", staff.post("/yachts", json=body).status_code == 409)
     history = staff.get(f"/yachts/{yacht['id']}").json()
     check("조회: 요트 정보에 mint 저장됨", history.get("mint_address") == mint)
     check("조회: 요트 목록에 포함", any(y["id"] == yacht["id"] for y in staff.get("/yachts").json()))
 
-    # 서류 업로드 → Memo (서버가 서명을 저장하지 않아 지갑의 최근 트랜잭션에서 찾음)
+    # 서류 업로드 → 기록 지문 Memo
     content = f"devnet check {time.time()}".encode()
     doc = staff.post(f"/yachts/{yacht['id']}/documents", data={"kind": "정비"},
                      files={"file": ("check.txt", content, "text/plain")}).json()
     check("서류 업로드", doc.get("sha256") == hashlib.sha256(content).hexdigest())
-    memo = f"ahoy:v1:{yacht['id']}:{doc.get('sha256')}"
-    found = until(lambda: any(memo in (s.get("memo") or "") for s in
-                              rpc("getSignaturesForAddress", [wallet, {"limit": 20}]).get("result", [])))
-    check("체인: 서류 해시 Memo 기록", found)
-    check("조회: 서류 이력", any(d["sha256"] == doc.get("sha256") for d in staff.get(f"/yachts/{yacht['id']}").json()["documents"]))
+    doc_sig = doc.get("tx_signature")
+    on_chain = until(lambda: read_recorded_hash(yacht["id"], doc_sig)) if doc_sig else None
+    check("체인: 서류 기록 지문 = 체인 Memo", bool(on_chain) and on_chain == doc.get("record_sha256"), f"tx={doc_sig}")
+    stored = staff.get(f"/yachts/{yacht['id']}").json()["documents"]
+    check("조회: 서류 이력", any(d["record_sha256"] == doc.get("record_sha256") for d in stored))
 
     # 출항 기록 → Memo → 공개 페이지 데이터로 재계산해 대조
     checks = {k: True for k in ("manifest_checked", "id_verified", "lifejacket_worn", "safety_weather_briefed")}
+    over = staff.post(f"/yachts/{yacht['id']}/departures", json={"passenger_count": 5, "checks": checks})
+    check("출항: 정원 초과 422", over.status_code == 422)
     dep = staff.post(f"/yachts/{yacht['id']}/departures", json={"passenger_count": 3, "checks": checks}).json()
     sig = dep.get("tx_signature")
     check("출항 기록 저장 + Memo 전송", bool(sig), f"tx={sig}")
@@ -89,9 +94,16 @@ def main(argv: list[str]) -> int:
         on_chain = until(lambda: read_recorded_hash(yacht["id"], sig))
         check("체인: 공개 원본 재계산 해시 = 체인 Memo", recomputed == on_chain, f"{recomputed[:16]}… vs {(on_chain or '')[:16]}…")
         check("공개: 원본에 개인정보 없음", "inspector" not in original.json()["canonical_json"])
+        check("공개: 서비스 지갑 주소", original.json()["service_wallet"] == wallet)
     check("공개: 확인 페이지 200", public.get(f"/verify/{dep.get('id')}").status_code == 200)
     check("공개: QR 200", public.get(f"/verify/{dep.get('id')}/qr.svg").status_code == 200)
     check("조회: 출항 이력", any(d["id"] == dep.get("id") for d in staff.get(f"/yachts/{yacht['id']}/departures").json()))
+
+    # 입항 → Memo
+    arrived = staff.post(f"/departures/{dep.get('id')}/arrival").json()
+    arrival_sig = arrived.get("arrival_tx_signature")
+    on_chain = until(lambda: read_recorded_hash(yacht["id"], arrival_sig)) if arrival_sig else None
+    check("체인: 입항 해시 = 체인 Memo", bool(on_chain) and on_chain == arrived.get("arrival_sha256"), f"tx={arrival_sig}")
     print(f"공개 확인 페이지: {base}/verify/{dep.get('id')}")
 
     print("\n" + ("모두 통과" if not failures else f"실패 {len(failures)}건: " + ", ".join(failures)))

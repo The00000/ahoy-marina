@@ -10,10 +10,22 @@ HTTP 는 모르므로 "없음"은 ``None``/``False`` 로 알리고, 상태 코�
 import json
 import os
 import sqlite3
-import uuid
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+
+# 처음 배포한 뒤에 늘어난 컬럼. 새 DB 도 예전 DB 도 시작할 때 여기서 추가합니다.
+ADDED_COLUMNS = {
+    "yachts": {"mint_address": "TEXT", "capacity": "INTEGER"},
+    "documents": {"file_name": "TEXT", "canonical_json": "TEXT", "record_sha256": "TEXT", "tx_signature": "TEXT"},
+    "departures": {
+        "capacity": "INTEGER", "arrived_at": "TEXT", "arrival_json": "TEXT",
+        "arrival_sha256": "TEXT", "arrival_tx_signature": "TEXT",
+    },
+}
+# 운항 중인 출항 기록. 입항 기능이 없던 때의 기록(capacity 없음)은 세지 않습니다.
+AT_SEA = "capacity IS NOT NULL AND arrived_at IS NULL"
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -47,9 +59,10 @@ def initialize_storage(data_dir: Path) -> None:
         - ``yachts`` 테이블: 요트 1척 = 1행. ``mint_address`` 는 요트 토큰 주소
           (발행 실패 시 NULL)
         - ``documents`` 테이블: 서류 1건 = 1행. ``sha256`` 은 파일 해시,
-          ``storage_name`` 은 실제 저장 파일 이름
+          ``record_sha256`` 은 체인에 올린 기록 지문, ``storage_name`` 은 실제 저장 파일 이름
+        - ``departures`` 테이블: 출항 1건 = 1행. 입항하면 같은 행의 ``arrival_*`` 를 채움
 
-    예전 DB 에 ``mint_address`` 컬럼이 없으면 추가합니다 (간단한 마이그레이션).
+    예전 DB 에 없는 컬럼은 빈 값으로 추가합니다. 기존 행의 값은 바꾸지 않습니다.
 
     Args:
         data_dir: DB 와 업로드 파일을 둘 데이터 폴더.
@@ -68,8 +81,7 @@ def initialize_storage(data_dir: Path) -> None:
                 name TEXT NOT NULL,
                 vessel_number TEXT NOT NULL,
                 owner_name TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                mint_address TEXT
+                created_at TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS documents (
                 id TEXT PRIMARY KEY,
@@ -98,15 +110,22 @@ def initialize_storage(data_dir: Path) -> None:
                 ON departures(yacht_id, created_at);
             """
         )
-        columns = {row["name"] for row in connection.execute("PRAGMA table_info(yachts)")}
-        if "mint_address" not in columns:
-            connection.execute("ALTER TABLE yachts ADD COLUMN mint_address TEXT")
-            connection.commit()
+        for table, added in ADDED_COLUMNS.items():
+            columns = {row["name"] for row in connection.execute(f"PRAGMA table_info({table})")}
+            for name, kind in added.items():
+                if name not in columns:
+                    connection.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+        # 동시에 저장해도 운항 중인 기록은 요트당 하나만 되도록 DB 가 막습니다.
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_departures_at_sea ON departures(yacht_id) "
+            f"WHERE {AT_SEA}"
+        )
+        connection.commit()
 
 
 def insert_yacht(
-    data_dir: Path, yacht_id: str, name: str, vessel_number: str, owner_name: str, created_at: str
-) -> None:
+    data_dir: Path, yacht_id: str, name: str, vessel_number: str, owner_name: str, created_at: str, capacity: int
+) -> bool:
     """``yachts`` 테이블에 요트 1척을 저장합니다. ``mint_address`` 는 비워 둡니다.
 
     Args:
@@ -116,13 +135,27 @@ def insert_yacht(
         vessel_number: 선박번호.
         owner_name: 소유주 이름.
         created_at: 등록 시각 (UTC ISO 8601).
+        capacity: 선원을 포함한 최대 승선 인원.
+
+    Returns:
+        저장했으면 ``True``. 같은 선박번호(대소문자 무시)가 이미 있으면 ``False``.
     """
     with closing(connect(data_dir / "app.db")) as connection, connection:
-        connection.execute(
-            "INSERT INTO yachts (id, name, vessel_number, owner_name, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (yacht_id, name, vessel_number, owner_name, created_at),
+        # UNIQUE 인덱스 대신 조건부 INSERT: 이미 중복된 요트가 있는 예전 DB 도 열려야 합니다.
+        cursor = connection.execute(
+            "INSERT INTO yachts (id, name, vessel_number, owner_name, created_at, capacity) "
+            "SELECT ?, ?, ?, ?, ?, ? "
+            "WHERE NOT EXISTS (SELECT 1 FROM yachts WHERE vessel_number = ? COLLATE NOCASE)",
+            (yacht_id, name, vessel_number, owner_name, created_at, capacity, vessel_number),
         )
+        return cursor.rowcount == 1
+
+
+def set_capacity(data_dir: Path, yacht_id: str, capacity: int) -> bool:
+    """요트 정원을 저장합니다. 없는 요트면 ``False``. 이미 남긴 출항 기록의 정원은 바뀌지 않습니다."""
+    with closing(connect(data_dir / "app.db")) as connection, connection:
+        cursor = connection.execute("UPDATE yachts SET capacity = ? WHERE id = ?", (capacity, yacht_id))
+        return cursor.rowcount == 1
 
 
 def set_mint_address(data_dir: Path, yacht_id: str, mint_address: str) -> None:
@@ -139,43 +172,29 @@ def set_mint_address(data_dir: Path, yacht_id: str, mint_address: str) -> None:
         )
 
 
-def yacht_exists(data_dir: Path, yacht_id: str) -> bool:
-    """등록된 요트인지 확인합니다.
-
-    Args:
-        data_dir: 데이터 폴더.
-        yacht_id: 요트 ID.
-
-    Returns:
-        있으면 ``True``.
-    """
-    with closing(connect(data_dir / "app.db")) as connection:
-        row = connection.execute("SELECT 1 FROM yachts WHERE id = ?", (yacht_id,)).fetchone()
-    return row is not None
-
-
 def save_document(
-    data_dir: Path, yacht_id: str, kind: str, sha256: str, created_at: str, content: bytes
-) -> str:
+    data_dir: Path, document_id: str, yacht_id: str, kind: str, sha256: str, created_at: str, content: bytes,
+    file_name: str, canonical_json: str, record_sha256: str,
+) -> None:
     """서류 파일을 ``uploads/`` 에 저장하고 ``documents`` 행을 추가합니다.
 
     파일과 DB 가 어긋나지 않도록, DB 저장이 실패하면 방금 만든 파일을 지웁니다.
 
     Args:
         data_dir: 데이터 폴더.
+        document_id: 서류 ID.
         yacht_id: 서류를 붙일 요트 ID.
         kind: 서류 종류.
         sha256: ``content`` 의 SHA-256 (16진수 64자).
         created_at: 업로드 시각 (UTC ISO 8601).
         content: 파일 내용.
-
-    Returns:
-        새로 만든 서류 ID.
+        file_name: 올린 파일 이름. 체인에는 올리지 않습니다.
+        canonical_json: 기록 지문을 계산한 원본 문자열.
+        record_sha256: ``canonical_json`` 의 SHA-256. 체인에 올라가는 값.
 
     Raises:
         Exception: 파일 쓰기나 DB 저장에 실패하면 원래 예외를 그대로 던집니다.
     """
-    document_id = uuid.uuid4().hex
     storage_name = f"{document_id}.upload"
     upload_path = data_dir / "uploads" / storage_name
     # O_EXCL: 같은 이름의 파일이 있으면 덮어쓰지 않고 실패
@@ -185,14 +204,19 @@ def save_document(
             stored_file.write(content)
         with closing(connect(data_dir / "app.db")) as connection, connection:
             connection.execute(
-                "INSERT INTO documents (id, yacht_id, kind, sha256, created_at, storage_name) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (document_id, yacht_id, kind, sha256, created_at, storage_name),
+                "INSERT INTO documents (id, yacht_id, kind, sha256, created_at, storage_name, "
+                "file_name, canonical_json, record_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (document_id, yacht_id, kind, sha256, created_at, storage_name, file_name, canonical_json, record_sha256),
             )
     except Exception:
         upload_path.unlink(missing_ok=True)
         raise
-    return document_id
+
+
+def set_document_tx_signature(data_dir: Path, document_id: str, tx_signature: str) -> None:
+    """서류 기록 지문을 올린 트랜잭션 서명을 저장합니다."""
+    with closing(connect(data_dir / "app.db")) as connection, connection:
+        connection.execute("UPDATE documents SET tx_signature = ? WHERE id = ?", (tx_signature, document_id))
 
 
 def find_yacht_history(data_dir: Path, yacht_id: str) -> dict | None:
@@ -203,21 +227,22 @@ def find_yacht_history(data_dir: Path, yacht_id: str) -> dict | None:
         yacht_id: 요트 ID.
 
     Returns:
-        ``{id, name, vessel_number, owner_name, created_at, mint_address,
-        documents: [{kind, sha256, created_at}, ...]}`` (서류는 오래된 순).
+        ``{id, name, vessel_number, owner_name, created_at, mint_address, capacity,
+        documents: [{kind, sha256, created_at, file_name, canonical_json, record_sha256,
+        tx_signature}, ...]}`` (서류는 올린 순). 예전 서류는 뒤의 네 값이 ``None``.
         없는 요트면 ``None``.
     """
     with closing(connect(data_dir / "app.db")) as connection:
         yacht = connection.execute(
-            "SELECT id, name, vessel_number, owner_name, created_at, mint_address "
+            "SELECT id, name, vessel_number, owner_name, created_at, mint_address, capacity "
             "FROM yachts WHERE id = ?",
             (yacht_id,),
         ).fetchone()
         if yacht is None:
             return None
         documents = connection.execute(
-            "SELECT kind, sha256, created_at FROM documents "
-            "WHERE yacht_id = ? ORDER BY created_at, id",
+            "SELECT kind, sha256, created_at, file_name, canonical_json, record_sha256, tx_signature "
+            "FROM documents WHERE yacht_id = ? ORDER BY created_at, rowid",
             (yacht_id,),
         ).fetchall()
     return {**dict(yacht), "documents": [dict(document) for document in documents]}
@@ -237,6 +262,7 @@ def _departure_row_to_dict(row: sqlite3.Row) -> dict:
         "sha256": row["sha256"],
         "tx_signature": row["tx_signature"],
         "created_at": row["created_at"],
+        **{name: row[name] for name in ADDED_COLUMNS["departures"]},
     }
 
 
@@ -256,7 +282,7 @@ def _iso_date_kst(timestamp: str) -> str:
 
 
 def list_yachts(data_dir: Path, today: str | None = None) -> list[dict]:
-    """등록된 모든 요트 목록과 오늘 출항 건수·최근 출항 기록을 조회합니다.
+    """등록된 모든 요트 목록과 오늘 출항 건수·최근 출항 기록·운항 중인 기록(``at_sea``)을 조회합니다.
 
     Args:
         data_dir: 데이터 폴더.
@@ -268,11 +294,11 @@ def list_yachts(data_dir: Path, today: str | None = None) -> list[dict]:
     target_date = today or datetime.now(KST).date().isoformat()
     with closing(connect(data_dir / "app.db")) as connection:
         yachts = connection.execute(
-            "SELECT id, name, vessel_number, owner_name, created_at, mint_address "
+            "SELECT id, name, vessel_number, owner_name, created_at, mint_address, capacity "
             "FROM yachts ORDER BY created_at DESC, id DESC"
         ).fetchall()
         departures = connection.execute(
-            "SELECT * FROM departures ORDER BY created_at DESC, id DESC"
+            "SELECT * FROM departures ORDER BY created_at DESC, rowid DESC"
         ).fetchall()
 
     by_yacht: dict[str, list[dict]] = {}
@@ -287,6 +313,7 @@ def list_yachts(data_dir: Path, today: str | None = None) -> list[dict]:
         today_count = sum(1 for dep in deps if _iso_date_kst(dep["created_at"]) == target_date)
         yacht_dict["today_departures_count"] = today_count
         yacht_dict["latest_departure"] = deps[0] if deps else None
+        yacht_dict["at_sea"] = next((d for d in deps if d["capacity"] is not None and d["arrived_at"] is None), None)
         result.append(yacht_dict)
     return result
 
@@ -303,14 +330,16 @@ def insert_departure(
     canonical_json: str,
     sha256: str,
     created_at: str,
-) -> None:
-    """``departures`` 테이블에 출항 전 체크리스트 1건을 저장합니다."""
+    capacity: int | None = None,
+) -> bool:
+    """출항 기록 1건을 저장합니다. 이 요트가 이미 운항 중이면 저장하지 않고 ``False``."""
     with closing(connect(data_dir / "app.db")) as connection, connection:
-        connection.execute(
+        cursor = connection.execute(
             "INSERT INTO departures "
             "(id, yacht_id, inspector_name, passenger_count, checks_json, "
-            "manifest_file_name, manifest_file_sha256, canonical_json, sha256, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "manifest_file_name, manifest_file_sha256, canonical_json, sha256, created_at, capacity) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            f"ON CONFLICT (yacht_id) WHERE {AT_SEA} DO NOTHING",
             (
                 departure_id,
                 yacht_id,
@@ -322,16 +351,30 @@ def insert_departure(
                 canonical_json,
                 sha256,
                 created_at,
+                capacity,
             ),
         )
+        return cursor.rowcount == 1
 
 
-def set_departure_tx_signature(data_dir: Path, departure_id: str, tx_signature: str) -> None:
-    """온체인 Memo 기록에 성공한 트랜잭션 서명을 저장합니다."""
+def set_arrival(data_dir: Path, departure_id: str, arrived_at: str, arrival_json: str, arrival_sha256: str) -> bool:
+    """운항 중인 출항 기록에 입항을 남깁니다. 이미 입항했거나 운항 중이 아니면 ``False``."""
+    with closing(connect(data_dir / "app.db")) as connection, connection:
+        cursor = connection.execute(
+            "UPDATE departures SET arrived_at = ?, arrival_json = ?, arrival_sha256 = ? "
+            f"WHERE id = ? AND {AT_SEA}",
+            (arrived_at, arrival_json, arrival_sha256, departure_id),
+        )
+        return cursor.rowcount == 1
+
+
+def set_departure_signatures(data_dir: Path, departure_id: str, departure: str | None, arrival: str | None) -> None:
+    """체인에 올린 출항·입항 트랜잭션 서명을 저장합니다. 이미 있는 서명은 덮어쓰지 않습니다."""
     with closing(connect(data_dir / "app.db")) as connection, connection:
         connection.execute(
-            "UPDATE departures SET tx_signature = ? WHERE id = ?",
-            (tx_signature, departure_id),
+            "UPDATE departures SET tx_signature = COALESCE(tx_signature, ?), "
+            "arrival_tx_signature = COALESCE(arrival_tx_signature, ?) WHERE id = ?",
+            (departure, arrival, departure_id),
         )
 
 
@@ -342,7 +385,7 @@ def find_yacht_departures(data_dir: Path, yacht_id: str) -> list[dict] | None:
         if exists is None:
             return None
         rows = connection.execute(
-            "SELECT * FROM departures WHERE yacht_id = ? ORDER BY created_at DESC, id DESC",
+            "SELECT * FROM departures WHERE yacht_id = ? ORDER BY created_at DESC, rowid DESC",
             (yacht_id,),
         ).fetchall()
     return [_departure_row_to_dict(row) for row in rows]
@@ -354,7 +397,7 @@ def find_departures_by_vessel(data_dir: Path, vessel_number: str, limit: int = 2
         rows = connection.execute(
             "SELECT d.id, d.created_at, d.passenger_count, d.tx_signature, y.name AS yacht_name, y.vessel_number "
             "FROM departures d JOIN yachts y ON y.id = d.yacht_id "
-            "WHERE y.vessel_number = ? COLLATE NOCASE ORDER BY d.created_at DESC, d.id DESC LIMIT ?",
+            "WHERE y.vessel_number = ? COLLATE NOCASE ORDER BY d.created_at DESC, d.rowid DESC LIMIT ?",
             (vessel_number, limit),
         ).fetchall()
     return [

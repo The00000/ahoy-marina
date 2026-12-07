@@ -2,15 +2,17 @@
 
 이 파일이 하는 일 (전체 흐름은 docs/FLOW.md 참고):
   1. POST /yachts                 요트 등록 → DB 저장 → chain.create_yacht_token() 으로 요트 토큰 발행
-  2. POST /yachts/{id}/documents  서류 업로드 → SHA-256 해시 계산 → 파일·DB 저장 → chain.record_hash() 로 온체인 기록
+  2. POST /yachts/{id}/documents  서류 업로드 → 파일 지문·기록 지문 계산 → 파일·DB 저장 → chain.record_hash() 로 온체인 기록
   3. GET  /yachts/{id}            요트 정보 + 서류 목록(해시, 시각) 조회
   4. GET  /                       대여업체 현장 앱(app/index.html) — 출항 전 점검 모바일 화면 3개
   5. GET  /admin                  마리나 관리자 사이트(app/admin.html) — 요트 목록 → 요트별 토큰·서류·출항 기록 (관리자 계정만)
   6. GET  /check                  공개 조회 페이지 — 로그인 없이 선박번호·확인 링크로 출항 기록 찾기
   7. GET  /verify/{id}             공개 확인 페이지 — 로그인 없이, 보는 사람의 브라우저가 해시 재계산·체인 대조
 
-블록체인 코드는 전부 chain/ 폴더에 있고, 이 파일은 chain 의 함수 두 개
-(create_yacht_token, record_hash)만 부릅니다. 그래서 나중에 chain/ 내부를
+  8. POST /yachts/{id}/departures, /departures/{id}/arrival, /departures/{id}/chain  출항·입항 기록, 체인 다시 보내기
+
+블록체인 코드는 전부 chain/ 폴더에 있고, 이 파일은 chain 의 함수 세 개
+(create_yacht_token, record_hash, service_wallet_address)만 부릅니다. 그래서 나중에 chain/ 내부를
 Rust 등으로 바꿔도 이 파일은 고칠 필요가 없습니다.
 
 app/ 의 역할 분담:
@@ -37,21 +39,24 @@ from pydantic import BaseModel, Field, field_validator
 import segno
 
 from app import auth, storage
-# app/ 이 아는 chain 함수는 이 두 개뿐 (chain/__init__.py)
-from chain import create_yacht_token, record_hash
+# app/ 이 아는 chain 함수는 이 세 개뿐 (chain/__init__.py)
+from chain import create_yacht_token, record_hash, service_wallet_address
 
 # 로그인 없이 볼 수 있는 경로(GET 만): 공개 조회·확인 페이지, 그 페이지가 읽는 원본과 목록, QR, 정적 파일.
 # 쓰기와 업체·관리자 화면은 계속 Basic Auth 로 잠급니다.
 PUBLIC_PATH = re.compile(
     r"^/(assets/.+|check|verify/[0-9a-f]{32}(/qr\.svg)?|public/departures(/[0-9a-f]{32})?)$"
 )
-# 관리자 계정만 하는 일: 관리자 화면, 요트 등록, 서류 업로드. 대여업체 계정은 현장 앱(출항 점검)만 씁니다.
+# 관리자 계정만 하는 일: 관리자 화면, 요트 등록, 정원 수정, 서류 업로드. 대여업체 계정은 현장 앱(출항·입항)만 씁니다.
 ADMIN_WRITE_PATH = re.compile(r"^/yachts(/[^/]+/documents)?$")
+# 출항 전 점검 4항목. 화면(checklist.js)과 같은 이름이고, 서버도 네 개가 모두 있는지 검사합니다.
+CHECK_ITEMS = {"manifest_checked", "id_verified", "lifejacket_worn", "safety_weather_briefed"}
 
 
 def admin_only(method: str, path: str) -> bool:
     """관리자 계정만 허용하는 요청인지 돌려줍니다."""
-    return path == "/admin" or (method == "POST" and bool(ADMIN_WRITE_PATH.match(path)))
+    return path == "/admin" or method == "PATCH" or (method == "POST" and bool(ADMIN_WRITE_PATH.match(path)))
+
 
 # 업로드 파일 최대 크기: 10 MiB
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -68,17 +73,19 @@ class YachtCreate(BaseModel):
 
     FastAPI 가 이 규칙으로 입력을 자동 검사하고, 어긋나면 422 를 돌려줍니다.
 
-    예: ``{"name": "Sea Star", "vessel_number": "BC-204", "owner_name": "홍길동"}``
+    예: ``{"name": "Sea Star", "vessel_number": "BC-204", "owner_name": "홍길동", "capacity": 10}``
 
     Attributes:
         name: 요트 이름 (앞뒤 공백 포함 1~200자).
         vessel_number: 선박번호 (앞뒤 공백 포함 1~100자).
         owner_name: 소유주 이름 (앞뒤 공백 포함 1~200자).
+        capacity: 선원을 포함한 최대 승선 인원.
     """
 
     name: str = Field(min_length=1, max_length=200)
     vessel_number: str = Field(min_length=1, max_length=100)
     owner_name: str = Field(min_length=1, max_length=200)
+    capacity: int = Field(ge=1, le=200)
 
     @field_validator("name", "vessel_number", "owner_name")
     @classmethod
@@ -102,9 +109,16 @@ class YachtCreate(BaseModel):
         return value
 
 
+class YachtUpdate(BaseModel):
+    """요트 정원 수정(``PATCH /yachts/{yacht_id}``) 요청 스키마."""
+
+    capacity: int = Field(ge=1, le=200)
+
+
 class DepartureCreate(BaseModel):
     """출항 전 체크리스트(``POST /yachts/{yacht_id}/departures``) 요청 스키마.
 
+    ``passenger_count`` 는 선원을 포함한 승선 인원입니다.
     개인정보(점검자·승객 이름)는 받지 않습니다. 모르는 필드는 무시됩니다.
     """
 
@@ -118,6 +132,16 @@ def login_required() -> HTMLResponse:
         Path(__file__).with_name("login.html").read_text(encoding="utf-8"),
         status_code=401, headers={"WWW-Authenticate": 'Basic realm="Ahoy Marina"'},
     )
+
+
+def fingerprint(record: dict) -> tuple[str, str]:
+    """기록을 항상 같은 문자열로 만들고 그 SHA-256 을 계산합니다.
+
+    Returns:
+        ``(원본 JSON 문자열, SHA-256 16진수 64자)``. 대조할 때 쓰도록 문자열도 그대로 저장합니다.
+    """
+    canonical = json.dumps(record, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return canonical, hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def now_utc() -> str:
@@ -269,6 +293,9 @@ def create_app(
             "vessel_number": yacht["vessel_number"],
             "canonical_json": departure["canonical_json"],
             "tx_signature": departure["tx_signature"],
+            "arrival_json": departure["arrival_json"],
+            "arrival_tx_signature": departure["arrival_tx_signature"],
+            "service_wallet": service_wallet_address(),
         }
 
     @app.get("/me")
@@ -296,19 +323,23 @@ def create_app(
         토큰 발행이 실패해도 요트 등록 자체는 성공(201)으로 처리합니다.
 
         Args:
-            payload: 요트 이름, 선박번호, 소유주 이름.
+            payload: 요트 이름, 선박번호, 소유주 이름, 정원.
 
         Returns:
-            요트 정보 ``{id, name, vessel_number, owner_name, created_at, mint_address}``.
+            요트 정보 ``{id, name, vessel_number, owner_name, created_at, mint_address, capacity}``.
             ``mint_address`` 는 지갑이 없거나 발행에 실패하면 ``None`` 입니다.
+
+        Raises:
+            HTTPException: 같은 선박번호가 이미 있는 경우(409).
         """
         # ① 요트 고유 ID
         yacht_id = uuid.uuid4().hex
         created_at = now_utc()
         # ② DB 저장
-        storage.insert_yacht(
-            data_dir, yacht_id, payload.name, payload.vessel_number, payload.owner_name, created_at
-        )
+        if not storage.insert_yacht(
+            data_dir, yacht_id, payload.name, payload.vessel_number, payload.owner_name, created_at, payload.capacity
+        ):
+            raise HTTPException(status_code=409, detail=f"선박번호 {payload.vessel_number}는 이미 등록돼 있어요.")
 
         # ③ 블록체인: 요트 토큰 발행 (chain/__init__.py → chain/solana_token.py)
         mint_address = create_yacht_token(yacht_id)
@@ -322,7 +353,15 @@ def create_app(
             "owner_name": payload.owner_name,
             "created_at": created_at,
             "mint_address": mint_address,
+            "capacity": payload.capacity,
         }
+
+    @app.patch("/yachts/{yacht_id}")
+    def update_yacht(yacht_id: str, payload: YachtUpdate) -> dict:
+        """``PATCH /yachts/{yacht_id}`` : 정원을 바꿉니다. 이미 남긴 출항 기록에는 당시 정원이 그대로 남습니다."""
+        if not storage.set_capacity(data_dir, yacht_id, payload.capacity):
+            raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
+        return {"id": yacht_id, "capacity": payload.capacity}
 
     @app.post("/yachts/{yacht_id}/documents", status_code=201)
     def upload_document(
@@ -330,14 +369,17 @@ def create_app(
         kind: str = Form(...),
         file: UploadFile = File(...),
     ) -> dict:
-        """``POST /yachts/{yacht_id}/documents`` : 서류를 업로드하고 해시를 온체인에 기록합니다.
+        """``POST /yachts/{yacht_id}/documents`` : 서류를 업로드하고 기록 지문을 온체인에 남깁니다.
 
         순서:
             ① 서류 종류·요트 존재 확인
             ② 파일 읽기 (10 MiB 초과면 거절)
-            ③ SHA-256 해시 계산
+            ③ 파일 지문과 기록 지문 계산
             ④ 파일을 ``uploads/`` 에 저장하고 ``documents`` 행 추가
-            ⑤ ``chain.record_hash(yacht_id, 해시)`` 로 Solana devnet Memo 기록
+            ⑤ ``chain.record_hash(yacht_id, 기록 지문)`` 으로 Solana devnet Memo 기록
+
+        지문이 두 개인 이유: 파일 지문은 같은 파일이면 항상 같아 원본 확인에 쓰고, 기록 지문은
+        서류 ID·종류·시각까지 묶어서 같은 파일을 다시 올려도 달라지고 DB 에서 고치면 드러납니다.
 
         해시란? 파일 내용을 64자 지문으로 바꾼 값입니다. 파일이 1바이트만 바뀌어도
         해시가 완전히 달라지므로, 나중에 같은 파일의 해시를 다시 계산해 온체인 기록과
@@ -350,8 +392,9 @@ def create_app(
             file: 업로드한 파일 (최대 10 MiB).
 
         Returns:
-            저장한 서류 정보 ``{id, kind, sha256, created_at}``. 체인 기록에 실패해도
-            업로드는 성공(201)입니다.
+            저장한 서류 정보 ``{id, kind, sha256, created_at, record_sha256, tx_signature, same_as}``.
+            ``same_as`` 는 이 요트에 전에 올린, 내용이 같은 서류 ``{file_name, created_at}`` 또는 ``None``.
+            체인 기록에 실패해도 업로드는 성공(201)입니다.
 
         Raises:
             HTTPException: 지원하지 않는 종류(422), 없는 요트(404), 파일 크기 초과(413).
@@ -361,7 +404,8 @@ def create_app(
         if kind not in {"등록증", "정비", "보험"}:
             raise HTTPException(status_code=422, detail="지원하지 않는 서류 종류입니다.")
 
-        if not storage.yacht_exists(data_dir, yacht_id):
+        yacht = storage.find_yacht_history(data_dir, yacht_id)
+        if yacht is None:
             raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
 
         # ② 최대 크기 + 1바이트까지만 읽어서, 넘치면 너무 큰 파일로 판단
@@ -369,30 +413,52 @@ def create_app(
         if len(content) > MAX_UPLOAD_BYTES:
             raise HTTPException(status_code=413, detail="파일 크기는 10MiB 이하여야 합니다.")
 
-        # ③ SHA-256 해시 (16진수 64자)
+        # ③ 파일 지문, 그리고 파일 지문을 포함한 기록 지문
         digest = hashlib.sha256(content).hexdigest()
         created_at = now_utc()
+        document_id = uuid.uuid4().hex
+        canonical_json, record_sha256 = fingerprint({
+            "schema": "ahoy:document:v1",
+            "document_id": document_id,
+            "yacht_id": yacht_id,
+            "kind": kind,
+            "file_sha256": digest,
+            "created_at": created_at,
+        })
+        same = next((doc for doc in reversed(yacht["documents"]) if doc["sha256"] == digest), None)
+        # 브라우저에 따라 경로가 붙어 올 수 있어 이름만 남깁니다.
+        file_name = re.split(r"[/\\]", file.filename or "")[-1][:255]
         # ④ 파일 저장 + DB 행 추가
         try:
-            document_id = storage.save_document(data_dir, yacht_id, kind, digest, created_at, content)
+            storage.save_document(
+                data_dir, document_id, yacht_id, kind, digest, created_at, content, file_name, canonical_json, record_sha256
+            )
         finally:
             file.file.close()
 
-        # ⑤ 블록체인: 해시를 Memo 로 기록 (chain/__init__.py → chain/solana_memo.py).
-        #    실패해도 업로드는 성공. 반환된 트랜잭션 서명은 아직 저장하지 않음.
-        record_hash(yacht_id, digest)
-        return {"id": document_id, "kind": kind, "sha256": digest, "created_at": created_at}
+        # ⑤ 블록체인: 기록 지문을 Memo 로 기록 (chain/__init__.py → chain/solana_memo.py). 실패해도 업로드는 성공.
+        tx_signature = record_hash(yacht_id, record_sha256)
+        if tx_signature:
+            storage.set_document_tx_signature(data_dir, document_id, tx_signature)
+        return {
+            "id": document_id,
+            "kind": kind,
+            "sha256": digest,
+            "created_at": created_at,
+            "record_sha256": record_sha256,
+            "tx_signature": tx_signature,
+            "same_as": same and {"file_name": same["file_name"], "created_at": same["created_at"]},
+        }
 
     @app.get("/yachts/{yacht_id}")
-    def yacht_history(yacht_id: str) -> dict:
+    def yacht_history(yacht_id: str, request: Request) -> dict:
         """``GET /yachts/{yacht_id}`` : 요트 정보와 서류 이력을 조회합니다.
 
         Args:
             yacht_id: 조회할 요트 ID.
 
         Returns:
-            ``{id, name, vessel_number, owner_name, created_at, mint_address,
-            documents: [{kind, sha256, created_at}, ...]}``. 서류는 오래된 순입니다.
+            ``storage.find_yacht_history`` 결과. 서류는 올린 순이고, 파일명은 관리자에게만 줍니다.
 
         Raises:
             HTTPException: 없는 요트인 경우(404).
@@ -400,6 +466,9 @@ def create_app(
         history = storage.find_yacht_history(data_dir, yacht_id)
         if history is None:
             raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
+        if request.state.role != "admin":
+            for document in history["documents"]:
+                del document["file_name"]
         return history
 
     @app.get("/yachts/{yacht_id}/departures")
@@ -412,53 +481,89 @@ def create_app(
 
     @app.post("/yachts/{yacht_id}/departures", status_code=201)
     def create_departure(yacht_id: str, payload: DepartureCreate) -> dict:
-        """``POST /yachts/{yacht_id}/departures`` : 출항 체크리스트를 저장하고 해시를 온체인에 기록합니다."""
-        if not storage.yacht_exists(data_dir, yacht_id):
+        """``POST /yachts/{yacht_id}/departures`` : 출항 체크리스트를 저장하고 해시를 온체인에 기록합니다.
+
+        Raises:
+            HTTPException: 없는 요트(404), 점검 누락·정원 초과(422), 정원 미입력·이미 운항 중(409).
+        """
+        yacht = storage.find_yacht_history(data_dir, yacht_id)
+        if yacht is None:
             raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
-        if not all(payload.checks.values()):
-            raise HTTPException(status_code=422, detail="모든 안전 체크 항목을 완료해 주세요.")
+        if set(payload.checks) != CHECK_ITEMS or not all(payload.checks.values()):
+            raise HTTPException(status_code=422, detail="안전 점검 4가지를 모두 완료해 주세요.")
+        capacity = yacht["capacity"]
+        if capacity is None:
+            raise HTTPException(status_code=409, detail="이 요트는 정원이 없어요. 마리나 관리자에게 정원 입력을 요청해 주세요.")
+        if payload.passenger_count > capacity:
+            raise HTTPException(
+                status_code=422, detail=f"정원 {capacity}명을 넘었어요. 선원을 포함해 {capacity}명까지 탈 수 있어요."
+            )
 
         departure_id = uuid.uuid4().hex
         created_at = now_utc()
-        checks_json = json.dumps(payload.checks, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-        canonical_obj = {
-            "schema": "ahoy:departure:v1",
+        canonical_json, digest = fingerprint({
+            "schema": "ahoy:departure:v2",
             "yacht_id": yacht_id,
             "passenger_count": payload.passenger_count,
+            "capacity": capacity,
             "checks": payload.checks,
             "created_at": created_at,
-        }
-        canonical_json = json.dumps(canonical_obj, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-        digest = hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
-
-        storage.insert_departure(
+        })
+        saved = storage.insert_departure(
             data_dir=data_dir,
             departure_id=departure_id,
             yacht_id=yacht_id,
             inspector_name="",
             passenger_count=payload.passenger_count,
-            checks_json=checks_json,
+            checks_json=json.dumps(payload.checks, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
             manifest_file_name=None,
             manifest_file_sha256=None,
             canonical_json=canonical_json,
             sha256=digest,
             created_at=created_at,
+            capacity=capacity,
         )
+        if not saved:
+            raise HTTPException(status_code=409, detail="이미 운항 중인 요트예요. 입항을 먼저 기록해 주세요.")
+        return send_to_chain(departure_id)
 
-        tx_signature = record_hash(yacht_id, digest)
-        if tx_signature:
-            storage.set_departure_tx_signature(data_dir, departure_id, tx_signature)
+    @app.post("/departures/{departure_id}/arrival", status_code=201)
+    def create_arrival(departure_id: str) -> dict:
+        """``POST /departures/{departure_id}/arrival`` : 지금 시각으로 입항을 남기고 해시를 온체인에 기록합니다."""
+        departure = storage.find_departure(data_dir, departure_id)
+        if departure is None:
+            raise HTTPException(status_code=404, detail="출항 기록을 찾을 수 없습니다.")
+        arrived_at = now_utc()
+        arrival_json, digest = fingerprint({
+            "schema": "ahoy:arrival:v1",
+            "yacht_id": departure["yacht_id"],
+            "departure_id": departure_id,
+            "departure_sha256": departure["sha256"],
+            "arrived_at": arrived_at,
+        })
+        if not storage.set_arrival(data_dir, departure_id, arrived_at, arrival_json, digest):
+            raise HTTPException(status_code=409, detail="이미 입항했거나 운항 중이 아닌 기록이에요.")
+        return send_to_chain(departure_id)
 
-        return {
-            "id": departure_id,
-            "yacht_id": yacht_id,
-            "passenger_count": payload.passenger_count,
-            "checks": payload.checks,
-            "canonical_json": canonical_json,
-            "sha256": digest,
-            "tx_signature": tx_signature,
-            "created_at": created_at,
-        }
+    @app.post("/departures/{departure_id}/chain")
+    def send_to_chain(departure_id: str) -> dict:
+        """``POST /departures/{departure_id}/chain`` : 아직 체인에 없는 출항·입항 해시를 (다시) 보냅니다.
+
+        출항·입항을 저장한 직후에도 같은 함수로 보냅니다. 늦게 보낸 기록은 체인 시각도 늦게 찍혀
+        공개 확인 페이지에 그만큼 늦었다고 나옵니다.
+        """
+        departure = storage.find_departure(data_dir, departure_id)
+        if departure is None:
+            raise HTTPException(status_code=404, detail="출항 기록을 찾을 수 없습니다.")
+        yacht_id = departure["yacht_id"]
+        departed = arrived = None
+        if not departure["tx_signature"]:
+            departed = record_hash(yacht_id, departure["sha256"])
+        if departure["arrival_sha256"] and not departure["arrival_tx_signature"]:
+            arrived = record_hash(yacht_id, departure["arrival_sha256"])
+        if departed or arrived:
+            storage.set_departure_signatures(data_dir, departure_id, departed, arrived)
+        return storage.find_departure(data_dir, departure_id)
 
     return app
 

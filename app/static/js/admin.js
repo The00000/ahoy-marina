@@ -6,14 +6,16 @@
  *   #/yachts/{id}/documents    서류 올리기
  */
 
-import { getMe, getYachtHistory, listYachts, registerYacht, uploadDocument } from "./api/client.js";
-import { shortHash } from "./domain/canonical.js";
-import { el, formatDateTime } from "./views/dom.js";
+import { getMe, getYachtHistory, listYachts, registerYacht, setCapacity, uploadDocument } from "./api/client.js";
+import { explorerTxUrl, shortHash } from "./domain/canonical.js";
+import { el, formatDateTime, recordBadge } from "./views/dom.js";
+import { atSeaFirst, seaStatus, seaSummary } from "./views/seaStatus.js";
 
 const statusEl = document.getElementById("status");
 const views = ["list-view", "new-view", "detail-view", "upload-view"].map((id) => document.getElementById(id));
 const tableEl = document.getElementById("yacht-table");
 const yachtForm = document.getElementById("yacht-form");
+const capacityForm = document.getElementById("capacity-form");
 const documentForm = document.getElementById("document-form");
 // 화면을 옮긴 뒤 보여 줄 안내. hashchange 가 이전 안내를 지우기 때문에 여기 잠시 맡겨 둬요.
 let nextStatus = ["", ""];
@@ -31,13 +33,20 @@ function externalLink(text, href) {
   return link;
 }
 
+/** 좁은 화면에서는 표 머리글이 없어서 칸마다 이름표를 붙여요 (main.css 의 data-label). */
+function people(label, value) {
+  const cell = el("td", "figure", value);
+  cell.dataset.label = label;
+  return cell;
+}
+
 async function renderList() {
   const yachts = await listYachts();
   if (!yachts.length) {
     tableEl.replaceChildren(el("p", "muted", "아직 등록된 요트가 없어요. 메뉴의 요트 등록으로 시작하세요."));
     return;
   }
-  const rows = yachts.map((yacht) => {
+  const rows = atSeaFirst(yachts).map((yacht) => {
     const open = el("a", "btn btn-small", "열기");
     open.href = `#/yachts/${encodeURIComponent(yacht.id)}`;
     open.setAttribute("aria-label", `${yacht.name} 열기`);
@@ -45,12 +54,15 @@ async function renderList() {
     name.scope = "row";
     return el("tr", "", [
       name,
-      el("td", yacht.mint_address ? "" : "is-missing", yacht.mint_address ? "발행됨" : "미발행"),
+      el("td", "", [seaStatus(yacht)]),
+      yacht.at_sea
+        ? people("승선 / 정원", `${yacht.at_sea.passenger_count} / ${yacht.at_sea.capacity}명`)
+        : people("정원", yacht.capacity ? `${yacht.capacity}명` : "-"),
       el("td", "figure", `${yacht.today_departures_count}회`),
       el("td", "", [open]),
     ]);
   });
-  const head = el("tr", "", ["요트", "토큰", "오늘 출항", ""].map((label) => {
+  const head = el("tr", "", ["요트", "지금", "승선 / 정원", "오늘 출항", ""].map((label) => {
     const th = el("th", "", label);
     th.scope = "col";
     return th;
@@ -60,7 +72,12 @@ async function renderList() {
   wrap.tabIndex = 0;
   wrap.setAttribute("role", "region");
   wrap.setAttribute("aria-label", "등록된 요트");
-  tableEl.replaceChildren(wrap);
+  tableEl.replaceChildren(seaSummary(yachts), wrap);
+}
+
+function departureNote(dep) {
+  if (!dep.capacity) return `${dep.passenger_count}명 승선`;
+  return `${dep.passenger_count} / ${dep.capacity}명, ${dep.arrived_at ? `${formatDateTime(dep.arrived_at).slice(5)} 입항` : "운항 중"}`;
 }
 
 async function renderDetail(yachtId) {
@@ -70,6 +87,9 @@ async function renderDetail(yachtId) {
   document.getElementById("detail-meta").replaceChildren(
     el("span", "", yacht.vessel_number), el("span", "", `선주 ${yacht.owner_name}`), el("span", "", `${formatDateTime(yacht.created_at)} 등록`)
   );
+
+  capacityForm.elements.capacity.value = yacht.capacity ?? "";
+  capacityForm.classList.toggle("is-needed", !yacht.capacity);
 
   document.getElementById("detail-token").replaceChildren(...(yacht.mint_address
     ? [
@@ -81,9 +101,19 @@ async function renderDetail(yachtId) {
   const docs = yacht.documents || [];
   document.getElementById("documents").replaceChildren(...(docs.length
     ? [...docs].reverse().map((doc) => {
-      const hash = el("code", "badge", shortHash(doc.sha256));
-      hash.title = doc.sha256;
-      return el("li", "", [el("div", "", [el("strong", "", doc.kind), el("span", "", formatDateTime(doc.created_at)), hash])]);
+      // 예전 서류는 기록 지문이 없어 파일 지문을 보여 줘요.
+      const value = doc.record_sha256 || doc.sha256;
+      const hash = el("code", "badge", shortHash(value));
+      hash.title = `${doc.record_sha256 ? "기록 지문" : "파일 지문"} ${value}`;
+      const parts = [
+        el("strong", "", doc.file_name ? `${doc.kind} ${doc.file_name}` : doc.kind),
+        el("span", "", formatDateTime(doc.created_at)),
+        hash,
+      ];
+      if (!doc.tx_signature) return el("li", "", [el("div", "", parts)]);
+      const link = externalLink("", explorerTxUrl(doc.tx_signature));
+      link.append(...parts);
+      return el("li", "", [link]);
     })
     : [el("li", "muted", "올린 서류가 없어요.")]));
 
@@ -93,8 +123,8 @@ async function renderDetail(yachtId) {
       const link = externalLink("", `/verify/${encodeURIComponent(dep.id)}`);
       link.append(
         el("strong", "", formatDateTime(dep.created_at)),
-        el("span", "", `${dep.passenger_count}명 승선`),
-        el("span", `badge ${dep.tx_signature ? "badge-ok" : "badge-warn"}`, dep.tx_signature ? "체인 기록됨" : "체인 미기록"),
+        el("span", "", departureNote(dep)),
+        recordBadge(dep.tx_signature),
       );
       return el("li", "", [link]);
     })
@@ -129,12 +159,25 @@ async function route() {
 yachtForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    const yacht = await registerYacht(Object.fromEntries(new FormData(yachtForm).entries()));
+    const fields = Object.fromEntries(new FormData(yachtForm).entries());
+    const yacht = await registerYacht({ ...fields, capacity: Number(fields.capacity) });
     yachtForm.reset();
     nextStatus = yacht.mint_address
       ? [`${yacht.name}을 등록하고 토큰을 발행했어요.`, "success"]
       : [`${yacht.name}을 등록했지만 토큰은 발행하지 못했어요.`, ""];
     location.hash = `#/yachts/${encodeURIComponent(yacht.id)}`;
+  } catch (error) {
+    setStatus(error.message || String(error), "error");
+  }
+});
+
+capacityForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const { yachtId } = parseHash();
+  try {
+    const { capacity } = await setCapacity(yachtId, Number(capacityForm.elements.capacity.value));
+    capacityForm.classList.remove("is-needed");
+    setStatus(`정원을 ${capacity}명으로 저장했어요.`, "success");
   } catch (error) {
     setStatus(error.message || String(error), "error");
   }
@@ -146,9 +189,11 @@ documentForm.addEventListener("submit", async (event) => {
   const file = documentForm.elements.file.files?.[0];
   if (!yachtId || !file) return;
   try {
-    await uploadDocument(yachtId, documentForm.elements.kind.value, file);
+    const { same_as: same } = await uploadDocument(yachtId, documentForm.elements.kind.value, file);
     documentForm.reset();
-    nextStatus = ["서류를 올렸어요.", "success"];
+    nextStatus = same
+      ? [`서류를 올렸어요. ${formatDateTime(same.created_at)}에 올린 ${same.file_name || "서류"}와 내용이 같은 파일이에요.`, ""]
+      : ["서류를 올렸어요.", "success"];
     location.hash = `#/yachts/${encodeURIComponent(yachtId)}`;
   } catch (error) {
     setStatus(error.message || String(error), "error");

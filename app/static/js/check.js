@@ -4,7 +4,7 @@
  * 폼은 ``/check?q=...`` 로 그대로 제출되므로 브라우저 뒤로 가기·새로고침이 자연스럽게 동작합니다.
  */
 
-import { el, formatDateTime } from "./views/dom.js";
+import { el, formatDateTime, recordBadge } from "./views/dom.js";
 
 const statusEl = document.getElementById("status");
 const resultsEl = document.getElementById("results");
@@ -31,14 +31,14 @@ async function search() {
     const link = el("a", "", [
       el("strong", "", formatDateTime(rec.created_at, { seconds: true })),
       el("span", "", `${rec.passenger_count}명 승선`),
-      el("span", `badge ${rec.on_chain ? "badge-ok" : "badge-warn"}`, rec.on_chain ? "체인 기록됨" : "체인 미기록"),
+      recordBadge(rec.on_chain),
     ]);
     link.href = `/verify/${rec.id}`;
     return el("li", "", [link]);
   }));
   resultsEl.replaceChildren(el("section", "record-history", [
     el("h2", "", `${records[0].yacht_name} 최근 출항 ${records.length}건`),
-    el("p", "muted", "기록을 누르면 바뀌지 않았는지 내 기기가 확인해요"),
+    el("p", "muted", "기록을 누르면 나중에 바뀌지 않았는지 확인해요"),
     list,
   ]));
 }

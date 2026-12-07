@@ -31,6 +31,11 @@ export function formatDateTime(value, { seconds = false } = {}) {
   return `${parts.year}-${parts.month}-${parts.day} ${time}`;
 }
 
+/** 목록의 오른쪽 상태: 공개 기록에 올라가 누구나 위변조를 확인할 수 있는지 */
+export function recordBadge(ready) {
+  return el("span", `badge ${ready ? "badge-ok" : "badge-warn"}`, ready ? "위변조 확인 가능" : "확인 준비 안 됨");
+}
+
 /** 64자리 해시를 8자씩 끊어 보여 줍니다. 공백 문자를 넣지 않아 복사하면 원래 값 그대로예요. */
 export function hashCode(hex) {
   return el("code", "hash", hex.match(/.{1,8}/g).map((part) => el("span", "", part)));

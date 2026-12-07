@@ -1,0 +1,53 @@
+// 공개 확인 판정 규칙. 실행: node --test tests/verdict.test.mjs
+import assert from "node:assert/strict";
+import test from "node:test";
+import { judge } from "../app/static/js/domain/verdict.js";
+
+const HASH = "a".repeat(64);
+const AT = "2026-12-07T01:00:00+00:00";
+const after = (seconds) => new Date(Date.parse(AT) + seconds * 1000);
+const run = (chain = {}, rest = {}) => judge({
+  chain: { failed: false, memo: `ahoy:v1:y1:${HASH}`, signers: ["Wallet"], blockTime: after(3), ...chain },
+  hash: HASH, yachtId: "y1", recordedAt: AT, serviceWallet: "Wallet", ...rest,
+});
+
+test("제때 올린 그대로의 기록만 초록", () => {
+  assert.equal(run().kind, "match");
+  assert.equal(run({ blockTime: after(300) }).kind, "match");
+  assert.equal(run({ blockTime: after(-300) }).kind, "match");
+});
+
+test("나중에 만든 기록은 내용이 같아도 초록이 아님", () => {
+  const late = run({ blockTime: after(3 * 3600 + 12 * 60) });
+  assert.equal(late.kind, "caution");
+  assert.match(late.text, /3시간 12분 뒤/);
+  assert.match(run({ blockTime: after(301) }).text, /5분 뒤/);
+  assert.match(run({ blockTime: after(2 * 86400 + 3600) }).text, /2일 1시간 뒤/);
+});
+
+test("체인 시각이 더 이르거나 없으면 주의", () => {
+  assert.equal(run({ blockTime: after(-301) }).kind, "caution");
+  assert.equal(run({ blockTime: null }).kind, "caution");
+  assert.equal(run({}, { recordedAt: "이상한 값" }).kind, "caution");
+});
+
+test("내용이나 요트가 다르면 불일치", () => {
+  assert.equal(run({}, { hash: "b".repeat(64) }).kind, "mismatch");
+  assert.equal(run({}, { yachtId: "y2" }).kind, "mismatch");
+});
+
+test("다른 지갑이 올렸으면 불일치, 서비스 지갑을 모르면 주의", () => {
+  assert.equal(run({ signers: ["Other"] }).kind, "mismatch");
+  assert.equal(run({}, { serviceWallet: null }).kind, "caution");
+});
+
+test("읽지 못했거나 실패한 거래는 불일치가 아니라 확인 불가", () => {
+  assert.equal(run({}, { chain: null }).kind, "unknown");
+  assert.equal(run({ failed: true }).kind, "unknown");
+  assert.equal(run({ memo: "다른 서비스" }).kind, "unknown");
+  assert.equal(run({ memo: undefined }).kind, "unknown");
+});
+
+test("여러 문제가 겹치면 더 심각한 쪽", () => {
+  assert.equal(run({ blockTime: after(9999), signers: ["Other"] }).kind, "mismatch");
+});

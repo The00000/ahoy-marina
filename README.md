@@ -13,10 +13,10 @@ flowchart TD
         A4 --> A5["mint 주소를 DB에 저장"]
     end
     subgraph B["② 서류 업로드 + 해시 기록"]
-        B1["POST /yachts/{id}/documents<br/>upload_document()<br/>app/main.py"] --> B2["SHA-256 해시 계산"]
+        B1["POST /yachts/{id}/documents<br/>upload_document()<br/>app/main.py"] --> B2["파일 지문 + 기록 지문 계산<br/>(SHA-256)"]
         B2 --> B3["파일 저장 + documents 테이블"]
         B3 --> B4["record_hash(yacht_id, hash)<br/>chain/__init__.py"]
-        B4 --> B5["send_memo()<br/>chain/solana_memo.py<br/>Memo: ahoy:v1:yacht_id:hash"]
+        B4 --> B5["send_memo()<br/>chain/solana_memo.py<br/>Memo: ahoy:v1:yacht_id:기록 지문"]
     end
     A5 --> B1
     A4 -. 트랜잭션 .-> SOL{{"Solana devnet"}}
@@ -51,10 +51,12 @@ Register a yacht:
 ```bash
 curl -X POST http://localhost:8000/yachts \
   -H 'Content-Type: application/json' \
-  -d '{"name":"Sea Star","vessel_number":"BC-204","owner_name":"Example Owner"}'
+  -d '{"name":"Sea Star","vessel_number":"BC-204","owner_name":"Example Owner","capacity":10}'
 ```
 
-Upload a document (the kind must be `등록증`, `정비`, or `보험`; maximum size 20 MiB):
+`capacity` is the maximum number of people on board, crew included (1-200). A vessel number that is already registered returns 409.
+
+Upload a document (the kind must be `등록증`, `정비`, or `보험`; maximum size 10 MiB):
 
 ```bash
 curl -X POST http://localhost:8000/yachts/YACHT_ID/documents \
@@ -67,11 +69,27 @@ Read the yacht record and document hashes/timestamps:
 curl http://localhost:8000/yachts/YACHT_ID
 ```
 
+Other writes:
+
+| Request | Who | What |
+|---|---|---|
+| `PATCH /yachts/{id}` with `{"capacity":10}` | admin | set or change the capacity |
+| `POST /yachts/{id}/departures` | admin, operator | save a departure check; rejected if over capacity, without a capacity, or already at sea |
+| `POST /departures/{id}/arrival` | admin, operator | record the arrival, once per departure |
+| `POST /departures/{id}/chain` | admin, operator | resend a departure or arrival hash that did not reach Solana |
+
+Table columns, record formats and verification rules (in Korean): [docs/DATABASE_AND_BLOCKCHAIN.md](docs/DATABASE_AND_BLOCKCHAIN.md).
+
+## Upgrading an existing server
+
+Back up `/home/to/ahoy-data/app.db` first. New columns are added at startup and existing rows keep their values. Yachts registered before capacities existed cannot depart until an admin enters the capacity on the yacht page in `/admin`.
+
 ## Tests
 
 ```bash
 python3 -m pip install -r requirements-test.txt
 python3 -m unittest discover -s tests -v
+node --test tests/verdict.test.mjs
 ```
 
 ## Storage
@@ -83,7 +101,7 @@ python3 -m unittest discover -s tests -v
 ## Structure
 
 - `app/` — FastAPI API and minimal browser UI
-- `chain/` — on-chain integration: mints one devnet token per yacht and records each document hash with the Memo program (see `chain/README.md`)
+- `chain/` — on-chain integration: mints one devnet token per yacht and records document, departure and arrival hashes with the Memo program (see `chain/README.md`)
 - `docs/FLOW.md` — step-by-step flow diagrams, file map and Solana glossary (Korean)
 - `tests/` — API and UI tests (`python3 -m unittest discover -s tests -v`)
 - `Dockerfile`, `docker-compose.yml` — container build and local-only runtime

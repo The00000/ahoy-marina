@@ -1,7 +1,8 @@
-"""chain 패키지의 입구. app/ 은 여기 있는 함수 세 개만 부릅니다.
+"""chain 패키지의 입구. app/ 은 여기 있는 함수만 부릅니다.
 
     app/main.py register_yacht ──▶ create_yacht_token(yacht_id) ──▶ solana_token.mint_yacht_token
-    app/main.py upload_document ─▶ record_hash(yacht_id, hash)  ──▶ solana_memo.send_memo
+    app/main.py 서류·출항·입항 ──▶ record_hash(yacht_id, hash)  ──▶ solana_memo.send_memo
+    app/main.py 공개 원본 ───────▶ service_wallet_address()      ──▶ solana_memo.load_keypair
     chain/devnet_check.py ──────▶ read_recorded_hash(yacht_id, sig) ─▶ solana_memo.read_memo
 
 공통 규칙:
@@ -16,15 +17,14 @@ logger = logging.getLogger(__name__)
 
 
 def record_hash(yacht_id: str, hash: str) -> str | None:
-    """서류 해시를 Solana devnet 에 Memo 로 기록합니다.
+    """서류·출항·입항의 기록 지문을 Solana devnet 에 Memo 로 남깁니다.
 
-    ``app/main.py`` 의 ``upload_document`` 가 호출하고, 실제 전송은
-    ``solana_memo.send_memo`` 가 합니다. 업로드가 체인 때문에 깨지면 안 되므로
+    실제 전송은 ``solana_memo.send_memo`` 가 합니다. 저장이 체인 때문에 깨지면 안 되므로
     블록체인 오류는 로그만 남기고 삼킵니다.
 
     Args:
         yacht_id: 요트 ID.
-        hash: 서류 파일의 SHA-256 (16진수 64자).
+        hash: 기록 원본의 SHA-256 (16진수 64자).
 
     Returns:
         성공하면 트랜잭션 서명, 지갑이 없거나 전송에 실패하면 ``None``.
@@ -43,6 +43,19 @@ def record_hash(yacht_id: str, hash: str) -> str | None:
         return None
     logger.info("record_hash sent for yacht_id=%s signature=%s", yacht_id, signature)
     return signature
+
+
+def service_wallet_address() -> str | None:
+    """기록을 올리는 서비스 지갑의 공개 주소. 지갑이 없거나 읽지 못하면 ``None``."""
+    from chain import solana_memo
+
+    if not solana_memo.keypair_path().is_file():
+        return None
+    try:
+        return str(solana_memo.load_keypair(solana_memo.keypair_path()).pubkey())
+    except Exception as error:  # 지갑 문제로 공개 확인 페이지가 깨지지 않게
+        logger.warning("service_wallet_address failed: %s", type(error).__name__)
+        return None
 
 
 def read_recorded_hash(yacht_id: str, signature: str) -> str | None:

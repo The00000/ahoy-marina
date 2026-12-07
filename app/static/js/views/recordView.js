@@ -1,39 +1,49 @@
 /**
- * ③ 기록 확인 화면(업체용): 기록 1건과 공개 확인 링크·QR. 전체 목록은 ``renderHistoryView`` 입니다.
+ * ③ 기록 확인 화면(업체용): 기록 1건과 공개 확인 링크·QR, 입항. 전체 목록은 ``renderHistoryView`` 입니다.
  *
  * 검증은 공개 확인 페이지(``/verify/{id}``, ``verify.js``)에서 보는 사람의 브라우저가 합니다.
  */
 
-import { explorerTxUrl } from "../domain/canonical.js";
-import { el, formatDateTime, hashCode } from "./dom.js";
+import { el, formatDateTime, recordBadge } from "./dom.js";
 
 /**
  * @param {HTMLElement} container
  * @param {object} yacht
  * @param {object} record
- * @param {{ onNewChecklist: () => void }} handlers
+ * @param {{ onArrive: (button) => void, onResend: (button) => void, onBackToYachts: () => void }} handlers
  */
-export function renderRecordView(container, yacht, record, { onNewChecklist }) {
-  const onChain = Boolean(record.tx_signature);
-  const facts = [fact("승선 인원", `${record.passenger_count}명`)];
+export function renderRecordView(container, yacht, record, { onArrive, onResend, onBackToYachts }) {
+  const ready = Boolean(record.tx_signature);
+  const atSea = record.capacity && !record.arrived_at;
+  const facts = [fact("승선 인원", record.capacity ? `${record.passenger_count}명 / 정원 ${record.capacity}명` : `${record.passenger_count}명`)];
+  if (record.capacity) facts.push(fact("입항", record.arrived_at ? formatDateTime(record.arrived_at) : "운항 중"));
   // 예전 기록에만 점검자 이름이 남아 있어요. 새 기록은 개인정보를 받지 않아요.
   if (record.inspector_name) facts.push(fact("점검자", record.inspector_name));
 
-  const sheet = el("section", `sheet crop ${onChain ? "ok" : "warn"}`, [
+  const sheet = el("section", `sheet crop ${ready ? "ok" : "warn"}`, [
     el("div", "sheet-head", [
       el("p", "", `${yacht.vessel_number} 출항 전 안전조치 기록`),
-      el("p", "sheet-state", onChain ? "체인에 기록됨" : "체인 미기록"),
+      el("p", "sheet-state", ready ? "위변조 확인 가능" : "확인 준비 안 됨"),
     ]),
     el("h1", "", yacht.name),
     el("time", "figure sheet-time", formatDateTime(record.created_at)),
     el("dl", "facts", facts),
-    el("div", "sheet-hash", [el("p", "", "기록의 지문(SHA-256)"), hashCode(record.sha256)]),
   ]);
   sheet.querySelector("time").dateTime = record.created_at;
+  container.replaceChildren(sheet);
 
-  const verifyPath = `/verify/${encodeURIComponent(record.id)}`;
-  const share = el("section", "share");
-  if (onChain) {
+  if (!ready || (record.arrival_sha256 && !record.arrival_tx_signature)) {
+    container.append(el("section", "resend", [
+      el("p", "", ready
+        ? "입항 기록을 아직 공개 기록에 남기지 못했어요."
+        : "저장은 됐지만 아직 공개 기록에 남기지 못했어요. 다시 보내면 QR이 나와요."),
+      actionButton("btn btn-wide", "다시 보내기", onResend),
+      el("p", "muted", "늦게 보낸 기록에는 얼마나 늦었는지도 함께 남아요."),
+    ]));
+  }
+
+  if (ready) {
+    const verifyPath = `/verify/${encodeURIComponent(record.id)}`;
     const qr = el("img", "share-qr");
     qr.src = `${verifyPath}/qr.svg`;
     qr.alt = "공개 확인 페이지 QR 코드";
@@ -43,27 +53,19 @@ export function renderRecordView(container, yacht, record, { onNewChecklist }) {
     open.href = verifyPath;
     open.target = "_blank";
     open.rel = "noopener";
-    const explorer = el("a", "btn btn-ghost", "Solana 탐색기");
-    explorer.href = explorerTxUrl(record.tx_signature);
-    explorer.target = "_blank";
-    explorer.rel = "noopener";
-    share.append(
+    container.append(el("section", "share", [
       qr,
       el("div", "share-text", [
         el("h2", "", "손님에게 보여 주세요"),
-        el("p", "", "QR을 찍으면 로그인 없이 이 기록이 바뀌지 않았는지 확인할 수 있어요. 해경이나 보험사에는 링크를 보내면 돼요."),
-        el("div", "record-actions", [open, copyButton(`${location.origin}${verifyPath}`), explorer]),
-      ])
-    );
-  } else {
-    share.append(el("p", "status-banner", "체인에 기록되지 않아 공개 확인을 할 수 없어요. 네트워크와 지갑 설정을 확인한 뒤 다시 점검해 주세요."));
+        el("p", "", "QR을 찍으면 로그인 없이 인원과 안전 점검을 보고, 나중에 바뀌지 않았는지 확인할 수 있어요. 해경이나 보험사에는 링크를 보내면 돼요."),
+        el("div", "record-actions", [open, copyButton(`${location.origin}${verifyPath}`)]),
+      ]),
+    ]));
   }
 
-  const newBtn = el("button", "btn record-next", `${yacht.name} 새로 점검`);
-  newBtn.type = "button";
-  newBtn.addEventListener("click", onNewChecklist);
-
-  container.replaceChildren(sheet, share, newBtn);
+  container.append(atSea
+    ? actionButton("btn record-next", `${yacht.name} 입항`, onArrive)
+    : actionButton("btn record-next", "요트 목록으로", onBackToYachts));
 }
 
 /**
@@ -83,8 +85,8 @@ export function renderHistoryView(container, entries, { onSelectRecord }) {
     const { yacht, record } = entry;
     const pick = el("button", "", [
       el("strong", "", yacht.name),
-      el("span", "", `${formatDateTime(record.created_at)}, ${record.passenger_count}명`),
-      el("span", `badge ${record.tx_signature ? "badge-ok" : "badge-warn"}`, record.tx_signature ? "체인 기록됨" : "체인 미기록"),
+      el("span", "", `${formatDateTime(record.created_at)}, ${record.passenger_count}명${record.capacity && !record.arrived_at ? ", 운항 중" : ""}`),
+      recordBadge(record.tx_signature),
     ]);
     pick.type = "button";
     pick.addEventListener("click", () => onSelectRecord(entry));
@@ -92,10 +94,15 @@ export function renderHistoryView(container, entries, { onSelectRecord }) {
   })));
 }
 
-function copyButton(url) {
-  const button = el("button", "btn", "링크 복사");
+function actionButton(className, text, onClick) {
+  const button = el("button", className, text);
   button.type = "button";
-  button.addEventListener("click", async () => {
+  button.addEventListener("click", () => onClick(button));
+  return button;
+}
+
+function copyButton(url) {
+  return actionButton("btn", "링크 복사", async (button) => {
     try {
       await navigator.clipboard.writeText(url);
       button.textContent = "복사했어요";
@@ -103,7 +110,6 @@ function copyButton(url) {
       button.textContent = "복사하지 못했어요";
     }
   });
-  return button;
 }
 
 function fact(label, value) {

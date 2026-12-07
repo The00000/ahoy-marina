@@ -155,6 +155,15 @@ class RecordHashTests(unittest.TestCase):
         """지갑 파일이 없으면 아무것도 보내지 않고 ``None`` 입니다."""
         self.assertIsNone(chain.record_hash("yacht-1", "ab" * 32))
 
+    def test_service_wallet_address_is_public_key_or_none(self):
+        """지갑이 있으면 공개 주소, 없거나 깨졌으면 ``None`` 입니다."""
+        self.assertIsNone(chain.service_wallet_address())
+        keypair = Keypair()
+        self.key_path.write_text(json.dumps(list(bytes(keypair))), encoding="utf-8")
+        self.assertEqual(chain.service_wallet_address(), str(keypair.pubkey()))
+        self.key_path.write_text("broken", encoding="utf-8")
+        self.assertIsNone(chain.service_wallet_address())
+
     def test_with_wallet_returns_signature_and_never_logs_secret(self):
         """성공하면 서명을 돌려주고, 로그에는 비밀키가 남지 않습니다."""
         payer = Keypair()

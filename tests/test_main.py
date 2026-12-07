@@ -6,11 +6,12 @@
 import base64
 import hashlib
 import json
-import sqlite3
 import re
+import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,6 +19,8 @@ from fastapi.testclient import TestClient
 
 from app import storage
 from app.main import MAX_UPLOAD_BYTES, create_app
+
+CHECKS = {"manifest_checked": True, "id_verified": True, "lifejacket_worn": True, "safety_weather_briefed": True}
 
 
 class YachtApiTests(unittest.TestCase):
@@ -42,7 +45,7 @@ class YachtApiTests(unittest.TestCase):
         self.client_context.__exit__(None, None, None)
         self.temp_dir.cleanup()
 
-    def register_yacht(self):
+    def register_yacht(self, vessel_number="BC-204", capacity=10):
         """샘플 요트를 등록하는 헬퍼입니다.
 
         Returns:
@@ -50,7 +53,7 @@ class YachtApiTests(unittest.TestCase):
         """
         return self.client.post(
             "/yachts",
-            json={"name": "Sea Star", "vessel_number": "BC-204", "owner_name": "A. Owner"},
+            json={"name": "Sea Star", "vessel_number": vessel_number, "owner_name": "A. Owner", "capacity": capacity},
         )
 
     def upload(self, yacht_id, content=b"non-sensitive test document"):
@@ -115,12 +118,14 @@ class YachtApiTests(unittest.TestCase):
         self.assertTrue(document["created_at"])
 
     def test_upload_stores_file_and_sends_hash_to_chain(self):
-        """저장한 파일 내용이 원본과 같고, 그 해시가 ``record_hash`` 로 넘어갑니다."""
+        """저장한 파일 내용이 원본과 같고, 기록 지문이 ``record_hash`` 로 넘어갑니다."""
         yacht_id = self.register_yacht().json()["id"]
         content = b"non-sensitive test document"
-        with patch("app.main.record_hash") as record:
+        with patch("app.main.record_hash", return_value="SigDoc") as record:
             self.assertEqual(self.upload(yacht_id, content).status_code, 201)
-        record.assert_called_once_with(yacht_id, hashlib.sha256(content).hexdigest())
+        [document] = self.client.get(f"/yachts/{yacht_id}").json()["documents"]
+        record.assert_called_once_with(yacht_id, document["record_sha256"])
+        self.assertEqual(document["tx_signature"], "SigDoc")
         [stored] = (self.data_dir / "uploads").iterdir()
         self.assertEqual(stored.read_bytes(), content)
 
@@ -188,14 +193,14 @@ class YachtApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/yachts/{yacht_id}/departures", auth=crew).status_code, 200)
         with patch("app.main.record_hash", return_value=None):
             created = self.client.post(
-                f"/yachts/{yacht_id}/departures", auth=crew, json={"passenger_count": 2, "checks": {"a": True}}
+                f"/yachts/{yacht_id}/departures", auth=crew, json={"passenger_count": 2, "checks": CHECKS}
             )
         self.assertEqual(created.status_code, 201)
         # 화면은 401 로 로그인 창을 다시 띄워 관리자 계정으로 바꿀 수 있게 합니다.
         switch = self.client.get("/admin", auth=crew)
         self.assertEqual(switch.status_code, 401)
         self.assertIn("www-authenticate", switch.headers)
-        for method, path in (("post", "/yachts"), ("post", f"/yachts/{yacht_id}/documents")):
+        for method, path in (("post", "/yachts"), ("post", f"/yachts/{yacht_id}/documents"), ("patch", f"/yachts/{yacht_id}")):
             with self.subTest(path=path):
                 self.assertEqual(getattr(self.client, method)(path, auth=crew).status_code, 403)
         self.assertEqual(self.client.get("/", auth=("crew", "wrong")).status_code, 401)
@@ -218,7 +223,7 @@ class YachtApiTests(unittest.TestCase):
         with patch("app.main.record_hash", return_value=signature):
             return self.client.post(
                 f"/yachts/{yacht_id}/departures",
-                json={"inspector_name": "김선장", "passenger_count": 5, "checks": {"신분증": True}},
+                json={"inspector_name": "김선장", "passenger_count": 5, "checks": CHECKS},
             ).json()
 
     def test_public_verify_is_open_but_writes_stay_locked(self):
@@ -266,7 +271,7 @@ class YachtApiTests(unittest.TestCase):
         yacht_id = self.register_yacht().json()["id"]
         with patch("app.main.record_hash", return_value=None), \
                 patch("app.main.now_utc", return_value="2026-12-05T16:30:00+00:00"):
-            self.client.post(f"/yachts/{yacht_id}/departures", json={"passenger_count": 2, "checks": {"a": True}})
+            self.client.post(f"/yachts/{yacht_id}/departures", json={"passenger_count": 2, "checks": CHECKS})
         self.assertEqual(storage.list_yachts(self.data_dir, today="2026-12-06")[0]["today_departures_count"], 1)
         self.assertEqual(storage.list_yachts(self.data_dir, today="2026-12-05")[0]["today_departures_count"], 0)
 
@@ -281,7 +286,7 @@ class YachtApiTests(unittest.TestCase):
         payload = {
             "inspector_name": "김선장",
             "passenger_count": 5,
-            "checks": {"신분증": True, "구명조끼": True, "안전안내": True, "기상안내": True},
+            "checks": CHECKS,
         }
         with patch("app.main.record_hash", return_value="SigDeparture111") as record:
             dep_res = self.client.post(f"/yachts/{yacht_id}/departures", json=payload)
@@ -310,7 +315,7 @@ class YachtApiTests(unittest.TestCase):
                 json={
                     "inspector_name": "박선장",
                     "passenger_count": 3,
-                    "checks": {"신분증": True, "구명조끼": True},
+                    "checks": CHECKS,
                 },
             )
         self.assertEqual(res.status_code, 201)
@@ -323,7 +328,7 @@ class YachtApiTests(unittest.TestCase):
         """없는 요트(404) 또는 미체크 항목/인원 오류(422)를 거절합니다."""
         missing = self.client.post(
             "/yachts/missing/departures",
-            json={"passenger_count": 2, "checks": {"신분증": True}},
+            json={"passenger_count": 2, "checks": CHECKS},
         )
         self.assertEqual(missing.status_code, 404)
         self.assertEqual(self.client.get("/yachts/missing/departures").status_code, 404)
@@ -331,9 +336,167 @@ class YachtApiTests(unittest.TestCase):
         yacht_id = self.register_yacht().json()["id"]
         unchecked = self.client.post(
             f"/yachts/{yacht_id}/departures",
-            json={"passenger_count": 2, "checks": {"신분증": True, "구명조끼": False}},
+            json={"passenger_count": 2, "checks": {**CHECKS, "id_verified": False}},
         )
         self.assertEqual(unchecked.status_code, 422)
+        missing_item = {k: v for k, v in CHECKS.items() if k != "lifejacket_worn"}
+        for checks in (missing_item, {"아무거나": True}, {**CHECKS, "추가": True}):
+            with self.subTest(checks=checks):
+                res = self.client.post(f"/yachts/{yacht_id}/departures", json={"passenger_count": 2, "checks": checks})
+                self.assertEqual(res.status_code, 422)
+        self.assertEqual(self.client.get(f"/yachts/{yacht_id}/departures").json(), [])
+
+    def depart(self, yacht_id, count=5, signature="SigDep", at=None):
+        """출항 기록을 저장하고 응답을 그대로 돌려주는 헬퍼입니다."""
+        now = patch("app.main.now_utc", return_value=at) if at else nullcontext()
+        with patch("app.main.record_hash", return_value=signature), now:
+            return self.client.post(f"/yachts/{yacht_id}/departures", json={"passenger_count": count, "checks": CHECKS})
+
+    def arrive(self, departure_id, signature="SigArr"):
+        """입항을 기록하고 응답을 그대로 돌려주는 헬퍼입니다."""
+        with patch("app.main.record_hash", return_value=signature) as record:
+            response = self.client.post(f"/departures/{departure_id}/arrival")
+        self.arrival_record = record
+        return response
+
+    def test_capacity_is_enforced_and_kept_in_the_record(self):
+        """정원까지는 되고 넘으면 422. 당시 정원은 원본에 남아 나중에 정원을 바꿔도 그대로입니다."""
+        yacht_id = self.register_yacht(capacity=8).json()["id"]
+        over = self.depart(yacht_id, 9)
+        self.assertEqual(over.status_code, 422)
+        self.assertIn("8명", over.json()["detail"])
+        dep = self.depart(yacht_id, 8)
+        self.assertEqual(dep.status_code, 201)
+        original = json.loads(dep.json()["canonical_json"])
+        self.assertEqual((original["schema"], original["capacity"]), ("ahoy:departure:v2", 8))
+        self.assertEqual(self.client.patch(f"/yachts/{yacht_id}", json={"capacity": 12}).json()["capacity"], 12)
+        saved = self.client.get(f"/yachts/{yacht_id}/departures").json()[0]
+        self.assertEqual(saved["capacity"], 8)
+        self.assertEqual(saved["canonical_json"], dep.json()["canonical_json"])
+
+    def test_capacity_input_is_validated(self):
+        """정원은 필수이고 1~200, 없는 요트는 404 입니다."""
+        for capacity in (None, 0, 201, "많이"):
+            with self.subTest(capacity=capacity):
+                self.assertEqual(self.register_yacht(capacity=capacity).status_code, 422)
+        yacht_id = self.register_yacht().json()["id"]
+        self.assertEqual(self.client.patch(f"/yachts/{yacht_id}", json={"capacity": 0}).status_code, 422)
+        self.assertEqual(self.client.patch("/yachts/missing", json={"capacity": 5}).status_code, 404)
+
+    def test_yacht_without_capacity_cannot_depart_until_admin_sets_it(self):
+        """정원이 없던 예전 요트는 정원을 입력해야 출항 기록을 저장할 수 있습니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        with closing(sqlite3.connect(self.data_dir / "app.db")) as connection, connection:
+            connection.execute("UPDATE yachts SET capacity = NULL")
+        blocked = self.depart(yacht_id)
+        self.assertEqual(blocked.status_code, 409)
+        self.assertIn("정원", blocked.json()["detail"])
+        self.client.patch(f"/yachts/{yacht_id}", json={"capacity": 6})
+        self.assertEqual(self.depart(yacht_id).status_code, 201)
+
+    def test_departure_arrival_cycle(self):
+        """운항 중에는 다시 출항할 수 없고, 입항은 한 번만 되며, 입항하면 현황에서 빠집니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        self.assertIsNone(self.client.get("/yachts").json()[0]["at_sea"])
+        dep = self.depart(yacht_id).json()
+        self.assertEqual(self.client.get("/yachts").json()[0]["at_sea"]["id"], dep["id"])
+        self.assertEqual(self.depart(yacht_id).status_code, 409)
+
+        self.client.auth = ("crew", "crew-password")
+        arrived = self.arrive(dep["id"])
+        self.assertEqual(arrived.status_code, 201)
+        body = arrived.json()
+        original = json.loads(body["arrival_json"])
+        self.assertEqual(original, {
+            "schema": "ahoy:arrival:v1", "yacht_id": yacht_id, "departure_id": dep["id"],
+            "departure_sha256": dep["sha256"], "arrived_at": body["arrived_at"],
+        })
+        self.assertEqual(body["arrival_sha256"], hashlib.sha256(body["arrival_json"].encode()).hexdigest())
+        self.arrival_record.assert_called_once_with(yacht_id, body["arrival_sha256"])
+        self.assertEqual(body["arrival_tx_signature"], "SigArr")
+        self.assertEqual((body["canonical_json"], body["tx_signature"]), (dep["canonical_json"], "SigDep"))
+
+        self.assertEqual(self.arrive(dep["id"]).status_code, 409)
+        self.arrival_record.assert_not_called()
+        self.assertEqual(self.arrive("missing").status_code, 404)
+        self.assertIsNone(self.client.get("/yachts").json()[0]["at_sea"])
+        self.assertEqual(self.depart(yacht_id).status_code, 201)
+
+    def test_simultaneous_departures_save_only_one(self):
+        """두 사람이 동시에 저장해도 운항 중인 기록은 요트당 하나입니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        with ThreadPoolExecutor(8) as pool, patch("app.main.record_hash", return_value=None):
+            send = lambda _: self.client.post(f"/yachts/{yacht_id}/departures", json={"passenger_count": 2, "checks": CHECKS}).status_code
+            codes = sorted(pool.map(send, range(8)))
+        self.assertEqual(codes, [201] + [409] * 7)
+
+    def test_resend_fills_only_missing_signatures(self):
+        """다시 보내기는 비어 있는 거래만 보내고, 이미 있는 거래 번호와 원본은 바꾸지 않습니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        dep = self.depart(yacht_id, signature=None).json()
+        self.arrive(dep["id"], signature=None)
+        with patch("app.main.record_hash", side_effect=["SigA", None]) as record:
+            first = self.client.post(f"/departures/{dep['id']}/chain").json()
+        self.assertEqual(record.call_count, 2)
+        self.assertEqual((first["tx_signature"], first["arrival_tx_signature"]), ("SigA", None))
+        self.assertEqual(first["canonical_json"], dep["canonical_json"])
+        with patch("app.main.record_hash", return_value="SigB") as record:
+            second = self.client.post(f"/departures/{dep['id']}/chain").json()
+        record.assert_called_once_with(yacht_id, second["arrival_sha256"])
+        self.assertEqual((second["tx_signature"], second["arrival_tx_signature"]), ("SigA", "SigB"))
+        self.assertEqual(self.client.post("/departures/missing/chain").status_code, 404)
+
+    def test_public_record_shows_arrival_and_service_wallet(self):
+        """공개 원본에 입항 원본과 서비스 지갑 주소가 있고, 서류 파일명은 없습니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        self.upload(yacht_id)
+        dep = self.depart(yacht_id).json()
+        arrival = self.arrive(dep["id"]).json()
+        self.client.auth = None
+        with patch("app.main.service_wallet_address", return_value="Wallet111"):
+            public = self.client.get(f"/public/departures/{dep['id']}").json()
+        self.assertEqual(public["service_wallet"], "Wallet111")
+        self.assertEqual((public["arrival_json"], public["arrival_tx_signature"]), (arrival["arrival_json"], "SigArr"))
+        self.assertNotIn("registration.pdf", json.dumps(public))
+        for path in (f"/departures/{dep['id']}/arrival", f"/departures/{dep['id']}/chain"):
+            self.assertEqual(self.client.post(path).status_code, 401)
+
+    def test_duplicate_vessel_number_is_rejected(self):
+        """대소문자와 앞뒤 공백만 다른 선박번호는 409 이고 토큰도 발행하지 않습니다."""
+        self.assertEqual(self.register_yacht("BC-204").status_code, 201)
+        with patch("app.main.create_yacht_token") as mint:
+            self.assertEqual(self.register_yacht(" bc-204 ").status_code, 409)
+        mint.assert_not_called()
+        self.assertEqual(len(self.client.get("/yachts").json()), 1)
+        self.assertEqual(self.register_yacht("BC-205").status_code, 201)
+
+    def test_same_file_again_gets_a_new_record_fingerprint(self):
+        """같은 파일을 같은 초에 다시 올려도 기록 지문은 다르고, 전에 올린 파일을 알려 주며, 순서가 유지됩니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        with patch("app.main.now_utc", return_value="2026-12-07T01:00:00+00:00"):
+            uploads = [self.upload(yacht_id, body).json() for body in (b"A", b"A", b"B", b"C", b"D", b"E")]
+        first, again, other = uploads[:3]
+        self.assertIsNone(first["same_as"])
+        self.assertEqual(again["same_as"], {"file_name": "registration.pdf", "created_at": "2026-12-07T01:00:00+00:00"})
+        self.assertIsNone(other["same_as"])
+        self.assertEqual(first["sha256"], again["sha256"])
+        self.assertNotEqual(first["record_sha256"], again["record_sha256"])
+        documents = self.client.get(f"/yachts/{yacht_id}").json()["documents"]
+        self.assertEqual([d["record_sha256"] for d in documents], [u["record_sha256"] for u in uploads])
+        original = json.loads(documents[0]["canonical_json"])
+        self.assertEqual(original, {
+            "schema": "ahoy:document:v1", "document_id": first["id"], "yacht_id": yacht_id, "kind": "등록증",
+            "file_sha256": first["sha256"], "created_at": "2026-12-07T01:00:00+00:00",
+        })
+        self.assertEqual(hashlib.sha256(documents[0]["canonical_json"].encode()).hexdigest(), first["record_sha256"])
+
+    def test_file_name_is_shown_to_admin_only(self):
+        """서류 파일명은 관리자에게만 보이고, 경로가 섞여 와도 이름만 남깁니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        self.client.post(f"/yachts/{yacht_id}/documents", data={"kind": "보험"}, files={"file": ("C:\\서류\\보험 증권.pdf", b"x")})
+        self.assertEqual(self.client.get(f"/yachts/{yacht_id}").json()["documents"][0]["file_name"], "보험 증권.pdf")
+        crew = self.client.get(f"/yachts/{yacht_id}", auth=("crew", "crew-password")).json()
+        self.assertNotIn("file_name", crew["documents"][0])
 
     def test_static_assets_are_served_with_auth(self):
         """정적 JS/CSS 자산이 Basic 인증 후 정상 서빙됩니다."""
@@ -485,6 +648,37 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(len(deps), 1)
         self.assertEqual(deps[0]["passenger_count"], 5)
         self.assertIsNone(deps[0]["tx_signature"])
+
+    def test_old_records_survive_and_do_not_count_as_at_sea(self):
+        """직전 버전 DB 를 열어도 원본·해시·거래 번호가 그대로이고, 예전 출항은 운항 중으로 세지 않습니다."""
+        with tempfile.TemporaryDirectory() as temp:
+            data_dir = Path(temp)
+            with closing(sqlite3.connect(data_dir / "app.db")) as connection, connection:
+                connection.executescript("""
+                    CREATE TABLE yachts (id TEXT PRIMARY KEY, name TEXT NOT NULL, vessel_number TEXT NOT NULL,
+                        owner_name TEXT NOT NULL, created_at TEXT NOT NULL, mint_address TEXT);
+                    CREATE TABLE documents (id TEXT PRIMARY KEY, yacht_id TEXT NOT NULL, kind TEXT NOT NULL,
+                        sha256 TEXT NOT NULL, created_at TEXT NOT NULL, storage_name TEXT NOT NULL);
+                    CREATE TABLE departures (id TEXT PRIMARY KEY, yacht_id TEXT NOT NULL,
+                        inspector_name TEXT NOT NULL DEFAULT '', passenger_count INTEGER NOT NULL, checks_json TEXT NOT NULL,
+                        manifest_file_name TEXT, manifest_file_sha256 TEXT, canonical_json TEXT NOT NULL,
+                        sha256 TEXT NOT NULL, tx_signature TEXT, created_at TEXT NOT NULL);
+                    INSERT INTO yachts VALUES ('y1','A','DUP','C','2026-12-06T01:00:00+00:00','Mint'),
+                                              ('y2','B','DUP','C','2026-12-06T01:00:00+00:00',NULL);
+                    INSERT INTO documents VALUES ('f1','y1','보험','hash','2026-12-06T01:00:00+00:00','f1.upload');
+                    INSERT INTO departures VALUES ('d1','y1','',5,'{}',NULL,NULL,'{"v":1}','h1','Sig1','2026-12-06T02:00:00+00:00'),
+                                                  ('d2','y1','',5,'{}',NULL,NULL,'{"v":1}','h2',NULL,'2026-12-06T03:00:00+00:00');
+                """)
+            storage.initialize_storage(data_dir)
+            storage.initialize_storage(data_dir)
+            yachts = {y["id"]: y for y in storage.list_yachts(data_dir)}
+            self.assertEqual(set(yachts), {"y1", "y2"})
+            self.assertEqual((yachts["y1"]["capacity"], yachts["y1"]["at_sea"]), (None, None))
+            old = storage.find_departure(data_dir, "d1")
+            self.assertEqual((old["canonical_json"], old["sha256"], old["tx_signature"]), ('{"v":1}', "h1", "Sig1"))
+            [document] = storage.find_yacht_history(data_dir, "y1")["documents"]
+            self.assertEqual((document["sha256"], document["file_name"], document["record_sha256"]), ("hash", None, None))
+            self.assertFalse(storage.set_arrival(data_dir, "d1", "2026-12-07T00:00:00+00:00", "{}", "h"))
 
 
 if __name__ == "__main__":
