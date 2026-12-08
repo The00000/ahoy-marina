@@ -110,7 +110,7 @@ async function renderDetail(yachtId) {
       hash.title = `${doc.record_sha256 ? "기록 지문" : "파일 지문"} ${value}`;
       const parts = [
         el("strong", "", doc.file_name ? `${doc.kind} ${doc.file_name}` : doc.kind),
-        el("span", "", formatDateTime(doc.created_at)),
+        el("span", "", `${formatDateTime(doc.created_at)}${doc.record_sha256 && !doc.tx_signature ? ", 공개 기록에 없음" : ""}`),
         hash,
       ];
       if (!doc.tx_signature) return el("li", "", [el("div", "", parts)]);
@@ -159,55 +159,57 @@ async function route() {
   window.scrollTo({ top: 0 });
 }
 
-yachtForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  try {
-    const fields = Object.fromEntries(new FormData(yachtForm).entries());
-    const yacht = await registerYacht({ ...fields, capacity: Number(fields.capacity) });
-    yachtForm.reset();
-    nextStatus = yacht.mint_address
-      ? [`${yacht.name} 등록과 토큰 발행을 마쳤어요.`, "success"]
-      : [`${yacht.name} 등록은 마쳤지만 토큰은 발행하지 못했어요.`, ""];
-    location.hash = `#/yachts/${encodeURIComponent(yacht.id)}`;
-  } catch (error) {
-    setStatus(error.message || String(error), "error");
-  }
+/** 체인 전송에 몇 초 걸려서, 끝날 때까지 버튼을 잠가 두 번 눌러도 한 번만 보냅니다. */
+function onSubmit(form, busyText, send) {
+  const button = form.querySelector("button");
+  const label = button.textContent;
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.textContent = busyText;
+    try {
+      await send();
+    } catch (error) {
+      setStatus(error.message || String(error), "error");
+    } finally {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+      button.textContent = label;
+    }
+  });
+}
+
+onSubmit(yachtForm, "등록하는 중", async () => {
+  const fields = Object.fromEntries(new FormData(yachtForm).entries());
+  const yacht = await registerYacht({ ...fields, capacity: Number(fields.capacity) });
+  yachtForm.reset();
+  nextStatus = yacht.mint_address
+    ? [`${yacht.name} 등록과 토큰 발행을 마쳤어요.`, "success"]
+    : [`${yacht.name} 등록은 마쳤지만 토큰은 발행하지 못했어요.`, ""];
+  location.hash = `#/yachts/${encodeURIComponent(yacht.id)}`;
 });
 
-capacityForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
+onSubmit(capacityForm, "저장 중", async () => {
   const { yachtId } = parseHash();
-  const button = capacityForm.querySelector("button");
-  button.disabled = true;
-  try {
-    const saved = await setCapacity(yachtId, Number(capacityForm.elements.capacity.value));
-    if (parseHash().yachtId !== yachtId) return;
-    renderCapacity(saved);
-    setStatus(...(saved.capacity_tx_signature
-      ? [`정원을 ${saved.capacity}명으로 저장하고 공개 기록에 남겼어요.`, "success"]
-      : [`정원을 ${saved.capacity}명으로 저장했지만 공개 기록에는 남기지 못했어요.`, ""]));
-  } catch (error) {
-    setStatus(error.message || String(error), "error");
-  } finally {
-    button.disabled = false;
-  }
+  const saved = await setCapacity(yachtId, Number(capacityForm.elements.capacity.value));
+  if (parseHash().yachtId !== yachtId) return;
+  renderCapacity(saved);
+  setStatus(...(saved.capacity_tx_signature
+    ? [`정원을 ${saved.capacity}명으로 저장하고 공개 기록에 남겼어요.`, "success"]
+    : [`정원을 ${saved.capacity}명으로 저장했지만 공개 기록에는 남기지 못했어요.`, ""]));
 });
 
-documentForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
+onSubmit(documentForm, "올리는 중", async () => {
   const { yachtId } = parseHash();
   const file = documentForm.elements.file.files?.[0];
   if (!yachtId || !file) return;
-  try {
-    const { same_as: same } = await uploadDocument(yachtId, documentForm.elements.kind.value, file);
-    documentForm.reset();
-    nextStatus = same
-      ? [`서류를 올렸어요. ${formatDateTime(same.created_at)}에 올린 ${same.file_name || "서류"}와 내용이 같은 파일이에요.`, ""]
-      : ["서류를 올렸어요.", "success"];
-    location.hash = `#/yachts/${encodeURIComponent(yachtId)}`;
-  } catch (error) {
-    setStatus(error.message || String(error), "error");
-  }
+  const { same_as: same } = await uploadDocument(yachtId, documentForm.elements.kind.value, file);
+  documentForm.reset();
+  nextStatus = same
+    ? [`서류를 올렸어요. ${formatDateTime(same.created_at)}에 올린 ${same.file_name || "서류"}와 내용이 같은 파일이에요.`, ""]
+    : ["서류를 올렸어요.", "success"];
+  location.hash = `#/yachts/${encodeURIComponent(yachtId)}`;
 });
 
 window.addEventListener("hashchange", () => {
