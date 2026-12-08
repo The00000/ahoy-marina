@@ -82,9 +82,9 @@ def main(argv: list[str]) -> int:
 
     # 출항 기록 → Memo → 공개 페이지 데이터로 재계산해 대조
     checks = {k: True for k in ("manifest_checked", "id_verified", "lifejacket_worn", "safety_weather_briefed")}
-    over = staff.post(f"/yachts/{yacht['id']}/departures", json={"passenger_count": 5, "checks": checks})
+    over = staff.post(f"/yachts/{yacht['id']}/departures", json={"passenger_count": 5, "crew_count": 5, "checks": checks})
     check("출항: 정원 초과 422", over.status_code == 422)
-    dep = staff.post(f"/yachts/{yacht['id']}/departures", json={"passenger_count": 3, "checks": checks}).json()
+    dep = staff.post(f"/yachts/{yacht['id']}/departures", json={"passenger_count": 3, "crew_count": 3, "checks": checks}).json()
     sig = dep.get("tx_signature")
     check("출항 기록 저장 + Memo 전송", bool(sig), f"tx={sig}")
     original = public.get(f"/public/departures/{dep.get('id')}")

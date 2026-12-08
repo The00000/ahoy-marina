@@ -7,13 +7,11 @@
  * 서버에서는 원본과 거래 번호, 서비스 지갑 주소만 받습니다. 판정은 서버를 믿지 않아요.
  */
 
+import { readChain } from "./api/solana.js";
 import { explorerTxUrl, sha256Hex } from "./domain/canonical.js";
 import { judge, parseMemo } from "./domain/verdict.js";
 import { el, formatDateTime, hashCode } from "./views/dom.js";
 
-// shortcut: devnet 공개 RPC 고정, 메인넷으로 옮기면 서버가 아닌 공개 RPC 주소를 설정으로 받기.
-const RPC_URL = "https://api.devnet.solana.com";
-const MEMO_PROGRAM_ID = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
 const CHECK_LABELS = {
   manifest_checked: "승선신고서 확인",
   id_verified: "신분증 확인",
@@ -38,31 +36,6 @@ async function fetchOriginal() {
   if (response.status === 404) throw new Error("이 주소의 출항 기록이 없어요. 링크를 다시 확인해 주세요.");
   if (!response.ok) throw new Error(`기록을 불러오지 못했어요 (${response.status}).`);
   return response.json();
-}
-
-/** devnet 에서 거래를 직접 읽습니다. 아직 없거나 읽지 못하면 null (불일치로 보이면 안 돼요). */
-async function readChain(signature) {
-  try {
-    const response = await fetch(RPC_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0", id: 1, method: "getTransaction",
-        params: [signature, { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 0 }],
-      }),
-    });
-    const { result: tx } = await response.json();
-    if (!tx) return null;
-    const { instructions, accountKeys } = tx.transaction.message;
-    return {
-      failed: Boolean(tx.meta?.err),
-      memo: instructions.find((ix) => ix.programId === MEMO_PROGRAM_ID)?.parsed,
-      signers: accountKeys.filter((key) => key.signer).map((key) => key.pubkey),
-      blockTime: tx.blockTime ? new Date(tx.blockTime * 1000) : null,
-    };
-  } catch {
-    return null;
-  }
 }
 
 /** 원본 하나(출항 또는 입항)를 체인과 대조합니다. */
@@ -111,6 +84,8 @@ async function main() {
     el("li", record.checks[key] ? "" : "is-missing", [CHECK_LABELS[key] || key, el("span", "", record.checks[key] ? "완료" : "미완료")])
   ));
   const facts = [fact("승선 인원", record.capacity ? `${record.passenger_count}명 / 정원 ${record.capacity}명` : `${record.passenger_count}명`)];
+  // 신고 수가 생기기 전의 기록에는 구성이 없어요.
+  if (record.schema === "ahoy:departure:v3") facts.push(fact("구성", `승객 신고 ${record.boarding_forms}명, 선원 ${record.crew_count}명`));
   if (arrival) facts.push(fact("입항", formatDateTime(arrival.arrived_at)));
   else if (record.capacity) facts.push(fact("입항", "아직 기록 없음"));
 

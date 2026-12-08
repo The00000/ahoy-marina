@@ -63,6 +63,7 @@
         <p class="muted">이미 남긴 출항 기록에는 그때의 정원이 그대로 남아요.</p>
       </form>
       <div id="detail-token" class="chain-note"></div>
+      <a id="chain-link" class="btn chain-link" href="#/">체인 기록과 원본 보기</a>
       <div class="admin-grid detail-grid">
         <section class="panel">
           <h2>서류</h2>
@@ -76,6 +77,13 @@
           <ul id="departures" class="history-list"></ul>
         </section>
       </div>
+    </section>
+
+    <section id="chain-view" hidden>
+      <a id="chain-back" class="btn btn-ghost back-btn" href="#/">요트로 돌아가기</a>
+      <div class="screen-title"><h1>체인 기록</h1><p id="chain-for"></p></div>
+      <p class="muted chain-guide">줄을 펼치면 DB에 저장된 원본과 Solana에 남은 값을 나란히 비교해요.</p>
+      <div id="chain-log" class="chain-log"></div>
     </section>
 
     <section id="upload-view" hidden>

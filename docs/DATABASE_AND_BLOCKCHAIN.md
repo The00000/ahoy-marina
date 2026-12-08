@@ -1,6 +1,6 @@
 # Ahoy Marina 데이터베이스와 블록체인 명세
 
-기준일은 2026-12-07이며, 이 문서가 들어 있는 커밋의 구현을 설명한다. 운영 서버의 실제 DB 내용이나 배포 버전을 조회한 결과는 포함하지 않는다. 구현을 읽을 때는 [데이터 저장 코드](../app/storage.py), [API 코드](../app/main.py), [체인 연동 코드](../chain/)를 함께 참고한다.
+기준일은 2026-12-08이며, 이 문서가 들어 있는 커밋의 구현을 설명한다. 운영 서버의 실제 DB 내용이나 배포 버전을 조회한 결과는 포함하지 않는다. 구현을 읽을 때는 [데이터 저장 코드](../app/storage.py), [API 코드](../app/main.py), [체인 연동 코드](../chain/)를 함께 참고한다.
 
 ## 1. 구성과 데이터 흐름
 
@@ -12,6 +12,8 @@ Ahoy Marina는 FastAPI 서버, SQLite 데이터베이스, 서버의 업로드 �
 
 관리자 ── 서류 업로드 ┬── uploads/에 파일 저장 + SQLite documents에 파일 지문과 기록 지문 저장
                      └── Solana Memo에 요트 ID와 기록 지문 기록 시도
+
+승객 ───── 승선 신고 ──── SQLite boarding_forms에 저장 (체인과 공개 화면에는 올리지 않음)
 
 대여업체 ─ 출항·입항 ─┬── SQLite departures에 원본 JSON과 해시 저장
                      └── 출항과 입항마다 Solana Memo에 요트 ID와 해시 기록 시도
@@ -48,9 +50,12 @@ DB 파일은 생성 후 권한 `0600`으로 설정하고 업로드 디렉터리�
 erDiagram
     YACHTS ||--o{ DOCUMENTS : "yacht_id"
     YACHTS ||--o{ DEPARTURES : "yacht_id"
+    YACHTS ||--o{ CAPACITY_CHANGES : "yacht_id"
+    YACHTS ||--o{ BOARDING_FORMS : "yacht_id"
+    DEPARTURES |o--o{ BOARDING_FORMS : "departure_id"
 ```
 
-- 세 테이블의 ID는 애플리케이션이 생성하는 UUID4의 하이픈 없는 32자리 소문자 16진 문자열이다.
+- 요트, 서류, 출항의 ID는 애플리케이션이 생성하는 UUID4의 하이픈 없는 32자리 소문자 16진 문자열이다.
 - 기록 시각은 UTC 기준 ISO 8601 문자열이며 초 단위다. 예를 들면 `2026-12-07T01:02:03+00:00`이다. 요트 목록의 오늘 출항 건수는 한국 시간 UTC+9 날짜로 계산한다.
 - SQLite 연결마다 외래 키를 활성화한다. `documents.yacht_id`와 `departures.yacht_id`는 `yachts.id`를 참조하고 `ON DELETE CASCADE`를 지정한다. 현재 요트 삭제 API는 없다. DB에서 요트 행을 삭제해 연결된 서류 행이 삭제되더라도 파일을 함께 삭제하는 처리는 구현돼 있지 않다.
 - 선박번호에는 DB의 `UNIQUE` 제약이 없다. 등록할 때 앞뒤 공백을 지우고 영문 대소문자를 무시해 같은 번호가 있으면 저장하지 않는다(409). 이 규칙이 생기기 전에 중복 등록된 요트는 그대로 남아 있고 공개 검색 결과에 함께 나올 수 있다.
@@ -68,6 +73,7 @@ erDiagram
 | `mint_address` | `TEXT`, NULL 가능 | 발행 전송 후 저장한 SPL 토큰 mint 주소. 발행을 건너뛰거나 전송이 실패하면 NULL |
 | `capacity` | `INTEGER`, NULL 가능 | 선원을 포함한 최대 승선 인원. 이 열이 생기기 전에 등록한 요트는 관리자가 입력할 때까지 NULL이고 출항 기록을 저장할 수 없다 |
 | `capacity_tx_signature` | `TEXT`, NULL 가능 | 지금 정원을 올린 거래 서명. 아직 올리지 않았거나 전송이 실패하면 NULL |
+| `boarding_token` | `TEXT`, NULL 가능 | 다음 출항의 승선 신고 링크에 쓰는 임의 문자열. 점검 화면을 열면 만들고 출항하면 지운다 |
 
 요트 등록 API는 `name`과 `owner_name`을 각각 1~200자, `vessel_number`를 1~100자, `capacity`를 1~200으로 검사한다. 길이 검사를 통과한 문자열의 앞뒤 공백을 제거하고, 공백만 남으면 거절한다. 정원은 `PATCH /yachts/{id}`로 바꿀 수 있고, 이미 남긴 출항 기록의 정원은 바뀌지 않는다.
 
@@ -108,8 +114,9 @@ erDiagram
 | `arrival_json` | `TEXT`, NULL 가능 | 입항 해시를 계산한 원본 문자열(`ahoy:arrival:v1`) |
 | `arrival_sha256` | `TEXT`, NULL 가능 | `arrival_json`의 SHA-256 |
 | `arrival_tx_signature` | `TEXT`, NULL 가능 | 입항 Memo 거래 서명 |
+| `crew_count` | `INTEGER`, NULL 가능 | `passenger_count` 가운데 선원 수. 승선 신고 기능 이전 기록은 NULL |
 
-`(yacht_id, created_at)` 인덱스가 있다. `capacity`가 있고 `arrived_at`이 NULL인 행이 운항 중인 기록이며, 부분 UNIQUE 인덱스 `idx_departures_at_sea`가 요트당 한 건만 허용한다. 정원 기능 이전 기록은 운항 중으로 세지 않는다. 현재 새 기록의 점검자는 입력받지 않는다. Pydantic 모델은 `passenger_count`와 `checks` 외의 필드를 무시한다. 과거의 `canonical_json`에는 그때 저장한 필드가 그대로 남을 수 있다.
+`(yacht_id, created_at)` 인덱스가 있다. `capacity`가 있고 `arrived_at`이 NULL인 행이 운항 중인 기록이며, 부분 UNIQUE 인덱스 `idx_departures_at_sea`가 요트당 한 건만 허용한다. 정원 기능 이전 기록은 운항 중으로 세지 않는다. 현재 새 기록의 점검자는 입력받지 않는다. Pydantic 모델은 `passenger_count`, `crew_count`, `checks` 외의 필드를 무시한다. 과거의 `canonical_json`에는 그때 저장한 필드가 그대로 남을 수 있다.
 
 점검은 다음 네 항목이다.
 
@@ -120,17 +127,31 @@ erDiagram
 | `lifejacket_worn` | 구명조끼 전원 착용 |
 | `safety_weather_briefed` | 안전·기상 안내 |
 
-서버는 네 키가 정확히 있고 값이 모두 참일 때만 저장한다(아니면 422). 승선 인원이 정원을 넘으면 422, 정원이 없거나 이미 운항 중이면 409로 거절한다. 실제로 점검했는지는 서버가 알 수 없다. [요청 모델과 저장 처리](../app/main.py)
+서버는 네 키가 정확히 있고 값이 모두 참일 때만 저장한다(아니면 422). 승선 인원이 정원을 넘으면 422, 정원이 없거나 이미 운항 중이거나 `passenger_count`가 승선 신고 수와 `crew_count`의 합과 다르면 409로 거절한다. 실제로 점검했는지는 서버가 알 수 없다. [요청 모델과 저장 처리](../app/main.py)
+
+### 3.4 `capacity_changes` — 정원 이력
+
+정원을 등록하거나 저장할 때마다 한 줄씩 쌓는다. `capacity`, 저장 시각 `changed_at`, 그 정원을 올린 거래 서명 `tx_signature`(실패하면 NULL)가 있다. 이 테이블이 생기기 전의 정원은 시작할 때 한 줄로 옮기고, 언제 저장했는지 모르므로 `changed_at`은 NULL이다.
+
+### 3.5 `boarding_forms` — 승객의 승선 신고
+
+승객이 점검 화면의 QR로 직접 낸다. `name`, `birth_date`, `phone`(숫자만), `created_at`, 그리고 어느 출항에 탔는지 가리키는 `departure_id`가 있다. 출항 전에는 `departure_id`가 NULL이고, 출항을 저장하면 같은 트랜잭션에서 그 출항에 묶인다.
+
+이 정보는 개인정보다. 관리자와 대여업체 계정만 볼 수 있고, 체인, 해시 원본, 공개 화면에는 들어가지 않는다. 낸 지 석 달이 지난 신고는 서버를 시작할 때와 새 신고를 받을 때 지운다.
+
+받는 항목은 서비스가 정한 것이며 법정 승선신고서 서식을 대신하지 않는다. 신고하지 않고 탄 사람이 있는지도 앱은 알 수 없다. 출항 직전에 사람이 직접 세어야 한다.
 
 ## 4. 원본 JSON과 해시 계산
 
-출항 기록은 다음 여섯 키로 원본 객체를 만든다.
+출항 기록은 다음 여덟 키로 원본 객체를 만든다.
 
 | 키 | 값 |
 |---|---|
-| `schema` | 고정 문자열 `ahoy:departure:v2`. 정원이 없던 예전 기록은 `ahoy:departure:v1` |
+| `schema` | 고정 문자열 `ahoy:departure:v3`. 예전 기록은 승선 신고 수가 없는 `v2`, 정원도 없는 `v1` |
 | `yacht_id` | 서비스의 요트 ID |
 | `passenger_count` | 선원을 포함한 승선 인원 |
+| `boarding_forms` | 승객이 낸 승선 신고 수 |
+| `crew_count` | 선원 수 |
 | `capacity` | 출항할 때의 정원 |
 | `checks` | 제출된 점검 항목과 불리언 값 |
 | `created_at` | 서버가 생성한 UTC 시각 |
@@ -149,10 +170,10 @@ erDiagram
 다음 값은 형식을 보여 주기 위해 만든 예시다. 줄바꿈 없이 표시한 JSON 문자열 자체가 해시 입력이다.
 
 ```json
-{"capacity":10,"checks":{"id_verified":true,"lifejacket_worn":true,"manifest_checked":true,"safety_weather_briefed":true},"created_at":"2026-12-07T01:02:03+00:00","passenger_count":5,"schema":"ahoy:departure:v2","yacht_id":"0123456789abcdef0123456789abcdef"}
+{"boarding_forms":4,"capacity":10,"checks":{"id_verified":true,"lifejacket_worn":true,"manifest_checked":true,"safety_weather_briefed":true},"created_at":"2026-12-08T01:02:03+00:00","crew_count":1,"passenger_count":5,"schema":"ahoy:departure:v3","yacht_id":"0123456789abcdef0123456789abcdef"}
 ```
 
-이 문자열의 SHA-256은 `c1dc1e53a02dfa49a23384e8ddbc4c863f7387fbd2a4c2937ea1b2ccd1f353da`다. 공백이나 키 순서가 다른 문자열은 같은 JSON 객체로 해석돼도 해시가 달라질 수 있다. 공개 검증은 객체를 다시 직렬화하지 않고 서버가 반환한 `canonical_json` 문자열 자체를 해시한다. 과거 기록은 그 당시 저장한 원본 문자열을 기준으로 검증한다.
+이 문자열의 SHA-256은 `f6d93f0408332307b8cc950a4e000ba01fa8de6389399b236b0ca8ad739dbbbf`다. 공백이나 키 순서가 다른 문자열은 같은 JSON 객체로 해석돼도 해시가 달라질 수 있다. 공개 검증은 객체를 다시 직렬화하지 않고 서버가 반환한 `canonical_json` 문자열 자체를 해시한다. 과거 기록은 그 당시 저장한 원본 문자열을 기준으로 검증한다.
 
 ## 5. Solana에 기록되는 정보
 
@@ -202,7 +223,7 @@ ahoy:v1:<요트ID>:<SHA-256 64자리 소문자 16진수>
 ahoy:v1:capacity:<요트ID>:<정원>
 ```
 
-출항 인원은 체인이 아니라 서버가 DB의 정원으로 제한한다. DB에는 지금 정원의 거래 서명만 있고, 이전 정원의 거래는 체인에 남는다. 공개 확인 화면은 이 Memo를 대조하지 않는다.
+출항 인원은 체인이 아니라 서버가 DB의 정원으로 제한한다. 이전 정원과 거래 서명은 `capacity_changes`에 남고, 관리자 요트 상세의 체인 기록 화면(`/admin#/yachts/{id}/chain`)이 정원, 서류, 출항, 입항의 DB 값과 devnet의 Memo를 나란히 보여 준다. 이 화면은 값이 같은지만 보고, 올린 지갑과 시각까지 보는 판정은 공개 확인 화면이 한다. 공개 확인 화면은 정원 Memo를 대조하지 않는다.
 
 ## 6. 저장과 체인 전송의 순서 및 실패 시 상태
 
@@ -226,14 +247,20 @@ RPC의 `sendTransaction`은 사전 검사에 `confirmed` 수준을 요청하고 
 | `GET /public/departures/{id}` | 없음 | `id`, 현재 DB의 `yacht_name`과 `vessel_number`, 저장된 `canonical_json`, `tx_signature`, `arrival_json`, `arrival_tx_signature`, 서비스 지갑 공개 주소 `service_wallet` |
 | `GET /verify/{id}` | 없음 | 출항 기록 공개 확인 화면 |
 | `GET /verify/{id}/qr.svg` | 없음 | 위 확인 화면 주소를 담은 SVG QR. `AHOY_PUBLIC_URL`이 있으면 그 주소를 우선 사용 |
-| `GET /yachts` 및 `GET /yachts/{id}` | 관리자 또는 대여업체 | 요트 목록(정원, 운항 중인 기록 `at_sea` 포함) 또는 요트 정보·서류 이력. 서류 파일 이름은 관리자에게만 |
+| `GET /board/{token}`, `GET /board/{token}/qr.svg` | 없음 | 승객이 여는 승선 신고 화면과 그 주소의 QR |
+| `GET /public/boarding/{token}` | 없음 | 신고할 요트의 이름과 선박번호. 출항해서 닫힌 링크는 404 |
+| `POST /public/boarding/{token}` | 없음 | 승선 신고 저장. 신고가 정원만큼 차면 409 |
+| `GET /yachts` 및 `GET /yachts/{id}` | 관리자 또는 대여업체 | 요트 목록(정원, 운항 중인 기록 `at_sea` 포함) 또는 요트 정보·서류 이력·정원 이력. 서류 파일 이름은 관리자에게만 |
 | `GET /yachts/{id}/departures` | 관리자 또는 대여업체 | 해당 요트의 출항 이력과 원본·해시·서명 |
 | `POST /yachts`, `PATCH /yachts/{id}`, `POST /yachts/{id}/documents` | 관리자 | 요트 등록, 정원 수정, 서류 업로드 |
 | `POST /yachts/{id}/departures` | 관리자 또는 대여업체 | 출항 점검 기록 저장 |
+| `GET /yachts/{id}/boarding` | 관리자 또는 대여업체 | 다음 출항의 신고 링크 문자열과 신고한 승객 이름 |
+| `DELETE /yachts/{id}/boarding/{신고ID}` | 관리자 또는 대여업체 | 타지 않는 승객의 신고 삭제. 출항한 뒤에는 지울 수 없다 |
+| `GET /departures/{id}/boarding` | 관리자 또는 대여업체 | 그 출항의 승객 이름, 생년월일, 연락처 |
 | `POST /departures/{id}/arrival` | 관리자 또는 대여업체 | 지금 시각으로 입항 기록. 출항 한 건에 한 번 |
 | `POST /departures/{id}/chain` | 관리자 또는 대여업체 | 서명이 없는 출항·입항 해시를 다시 전송 |
 
-공개 경로는 지정된 형식의 GET 요청에 적용된다. `/admin`에 대여업체 계정으로 접근하면 관리자 재인증을 유도하는 401을 반환하고, 관리자 전용 쓰기 요청은 403을 반환한다. 로그인은 서버에 설정된 공용 관리자 계정과 선택적인 대여업체 계정으로 이루어지며, 업체별·요트별 접근 범위나 개별 사용자 계정은 구현돼 있지 않다.
+공개 경로는 지정된 형식의 GET 요청과 승선 신고 POST에만 적용된다. `/admin`에 대여업체 계정으로 접근하면 관리자 재인증을 유도하는 401을 반환하고, 관리자 전용 쓰기 요청은 403을 반환한다. 로그인은 서버에 설정된 공용 관리자 계정과 선택적인 대여업체 계정으로 이루어지며, 업체별·요트별 접근 범위나 개별 사용자 계정은 구현돼 있지 않다.
 
 공개 확인의 순서는 다음과 같다.
 

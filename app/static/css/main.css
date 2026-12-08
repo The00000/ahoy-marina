@@ -303,6 +303,19 @@ h1[tabindex="-1"]:focus { outline: 0; }
 .counter-label small { display: block; font-size: var(--text-sm); }
 .counter-label { margin-inline-end: auto; color: var(--color-muted); font-size: var(--text-sm); }
 .counter output { min-width: 3.5rem; text-align: center; font-family: var(--font-display); font-size: var(--text-lg); font-variant-numeric: tabular-nums; }
+/* 승선 신고: QR, 신고한 승객, 선원을 더한 인원 */
+.boarding { margin-bottom: var(--space-xl); border-top: var(--rule-hair) solid var(--color-ink); }
+.boarding-scan { display: grid; justify-items: center; gap: var(--space-md); padding-block: var(--space-md); text-align: center; }
+.boarding-scan > div { display: grid; justify-items: center; gap: var(--space-sm); }
+.boarding-scan p { color: var(--color-ink-2); max-width: 36ch; }
+.boarding-qr { width: 180px; height: 180px; background: var(--color-paper-hi); }
+.boarding-names { margin: 0; padding: 0; list-style: none; }
+.boarding-names li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-md); min-height: 48px; border-top: var(--rule-hair) solid var(--color-rule); overflow-wrap: anywhere; }
+.boarding .counter { margin: 0; padding-block: var(--space-sm); border-top: var(--rule-hair) solid var(--color-rule); }
+.boarding-total { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-md); padding-block: var(--space-sm); border-top: var(--rule-hair) solid var(--color-ink); }
+.boarding-total strong { font-size: var(--text-2xl); font-weight: 400; }
+.consent { display: flex; align-items: flex-start; gap: var(--space-sm); padding-block: var(--space-xs); font-weight: 500; cursor: pointer; }
+.consent small { display: block; margin-top: var(--space-2xs); color: var(--color-ink-2); font-size: var(--text-sm); font-weight: 400; }
 .checklist-action { display: grid; gap: var(--space-md); margin-top: var(--space-lg); }
 .privacy-note { color: var(--color-muted); font-size: var(--text-sm); max-width: 44ch; }
 
@@ -499,7 +512,7 @@ thead th:last-child, tbody td:last-child { text-align: end; }
 .row { display: flex; gap: var(--space-xs); margin-block: var(--space-2xs) var(--space-md); }
 .row input { flex: 1; }
 
-input:is([type="text"], [type="number"]), select, input[type="file"] {
+input:is([type="text"], [type="number"], [type="tel"], [type="date"]), select, input[type="file"] {
   width: 100%;
   min-width: 0;
   min-height: var(--control-height);
@@ -520,7 +533,22 @@ input::file-selector-button {
   color: var(--color-ink);
   font: inherit;
 }
-:is(input:is([type="text"], [type="number"]), select):focus-visible { outline-offset: 0; border-color: var(--color-ink); }
+:is(input:is([type="text"], [type="number"], [type="tel"], [type="date"]), select):focus-visible { outline-offset: 0; border-color: var(--color-ink); }
+
+/* 관리자 체인 기록: 줄을 펼치면 원본과 체인 값을 맞대어 봐요 */
+.chain-link { margin-bottom: var(--space-xl); }
+.chain-guide { margin-bottom: var(--space-md); }
+.chain-log { border-top: var(--rule-hair) solid var(--color-ink); }
+.chain-entry { border-bottom: var(--rule-hair) solid var(--color-rule); }
+.chain-entry summary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 var(--space-md); min-height: 64px; padding-block: var(--space-xs); cursor: pointer; list-style: none; }
+.chain-entry summary::-webkit-details-marker { display: none; }
+.chain-entry summary strong { font-weight: 500; overflow-wrap: anywhere; }
+.chain-entry summary span:not(.badge) { grid-row: 2; color: var(--color-muted); font-size: var(--text-sm); }
+.chain-entry summary .badge { grid-area: 1 / 2 / span 2; }
+.chain-entry[open] summary strong { text-decoration: underline; text-decoration-color: var(--color-accent); text-decoration-thickness: 2px; text-underline-offset: 0.35em; }
+.chain-entry-body { display: grid; gap: var(--space-md); justify-items: start; padding-bottom: var(--space-lg); }
+.chain-entry-body > :is(.verdict, .compare) { width: 100%; margin: 0; }
+.chain-entry-body pre { margin: 0; font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* 관리자 요트 상세 */
 .chain-note { display: grid; gap: var(--space-2xs); margin-bottom: var(--space-xl); padding-block: var(--space-sm); border-block: var(--rule-hair) solid var(--color-rule); font-size: var(--text-sm); color: var(--color-ink-2); }
@@ -565,6 +593,8 @@ input::file-selector-button {
   .facts div { grid-template-columns: minmax(0, 1fr); gap: var(--space-2xs); }
   .facts dd { text-align: start; }
   .hash { font-size: var(--text-lg); }
+  .boarding-scan { grid-template-columns: 180px minmax(0, 1fr); align-items: center; gap: var(--space-lg); text-align: start; }
+  .boarding-scan > div { justify-items: start; }
   .share { grid-template-columns: 240px minmax(0, 1fr); gap: var(--space-xl); align-items: center; }
   :is(.btn-wide, .record-next) { width: auto; }
   .stack > button { justify-self: start; }

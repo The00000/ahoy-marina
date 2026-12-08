@@ -94,13 +94,16 @@ upload_document()                        app/main.py
 ## 3. 출항 점검 → 입항
 
 ```
+대여업체 [출항 준비] → GET /yachts/{yacht_id}/boarding → 승선 신고 QR
+승객이 QR 촬영 → /board/{token} → POST /public/boarding/{token}  (name, birth_date, phone, agreed)
+
 대여업체 [출항 기록 저장]
-   │  POST /yachts/{yacht_id}/departures  (passenger_count, checks)
+   │  POST /yachts/{yacht_id}/departures  (passenger_count, crew_count, checks)
    ▼
 create_departure()                       app/main.py
    ├─ ① 점검 4항목이 모두 참인지 (422), 정원이 있는지 (409), 정원 이하인지 (422)
-   ├─ ② 원본 JSON(ahoy:departure:v2) → SHA-256
-   ├─ ③ storage.insert_departure()       이미 운항 중이면 409
+   ├─ ② 원본 JSON(ahoy:departure:v3) → SHA-256
+   ├─ ③ storage.insert_departure()       이미 운항 중이거나 인원 ≠ 승선 신고 수 + 선원이면 409
    └─ ④ send_to_chain()                  Memo 전송, 서명 저장
 
 대여업체 [입항]
@@ -118,6 +121,7 @@ GET /yachts/{yacht_id} → yacht_history()   app/main.py
    → storage.find_yacht_history()          app/storage.py
    → {요트 정보, mint_address, capacity, documents:[{kind, sha256, record_sha256, tx_signature, created_at, ...}]}
    → 관리자 사이트(app/admin.html, admin.js 요트 상세)가 토큰 주소를 Explorer 링크로 표시
+   → 관리자 체인 기록(views/chainLog.js)이 DB 원본과 devnet 의 Memo 를 나란히 표시
 ```
 
 ## 5. 위변조 확인 원리 (출항·입항)
@@ -142,6 +146,7 @@ GET /yachts/{yacht_id} → yacht_history()   app/main.py
 | `app/auth.py` | HTTP Basic 인증 | `load_basic_auth`, `is_authorized` |
 | `app/index.html` | 대여업체 현장 앱 (요트 선택 → 안전 체크 → 기록 확인·QR), 업체·관리자 계정 | `app.js` |
 | `app/admin.html` | 마리나 관리자 사이트 (요트 목록 → 요트별 토큰·서류·출항 기록), 관리자 계정만 | `admin.js` |
+| `app/board.html` | 승객 승선 신고 (로그인 없음, 점검 화면의 QR 로 열기) | `board.js` |
 | `app/check.html` | 공개 조회 (로그인 없음, 선박번호·확인 링크로 찾기) | `check.js` |
 | `app/verify.html` | 공개 확인 페이지 (로그인 없음, 브라우저가 해시 계산·체인 조회) | `verify.js`, `domain/verdict.js` |
 | `chain/__init__.py` | app ↔ chain 입구 | `create_yacht_token`, `record_capacity`, `record_hash`, `service_wallet_address`, `read_recorded_hash` |

@@ -10,6 +10,7 @@ HTTP 는 모르므로 "없음"은 ``None``/``False`` 로 알리고, 상태 코�
 import json
 import os
 import sqlite3
+import uuid
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -17,15 +18,23 @@ from pathlib import Path
 
 # 처음 배포한 뒤에 늘어난 컬럼. 새 DB 도 예전 DB 도 시작할 때 여기서 추가합니다.
 ADDED_COLUMNS = {
-    "yachts": {"mint_address": "TEXT", "capacity": "INTEGER", "capacity_tx_signature": "TEXT"},
+    "yachts": {"mint_address": "TEXT", "capacity": "INTEGER", "capacity_tx_signature": "TEXT", "boarding_token": "TEXT"},
     "documents": {"file_name": "TEXT", "canonical_json": "TEXT", "record_sha256": "TEXT", "tx_signature": "TEXT"},
     "departures": {
         "capacity": "INTEGER", "arrived_at": "TEXT", "arrival_json": "TEXT",
-        "arrival_sha256": "TEXT", "arrival_tx_signature": "TEXT",
+        "arrival_sha256": "TEXT", "arrival_tx_signature": "TEXT", "crew_count": "INTEGER",
     },
 }
 # 운항 중인 출항 기록. 입항 기능이 없던 때의 기록(capacity 없음)은 세지 않습니다.
 AT_SEA = "capacity IS NOT NULL AND arrived_at IS NULL"
+# 승선 신고에는 이름·생년월일·연락처가 있어서, 승객에게 알린 대로 석 달이 지나면 지웁니다.
+DELETE_OLD_BOARDING = (
+    "DELETE FROM boarding_forms WHERE created_at < strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now', '-3 months')"
+)
+
+
+class BoardingMismatch(Exception):
+    """출항하려는 승객 수가 지금 들어온 승선 신고 수와 다릅니다."""
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -61,6 +70,8 @@ def initialize_storage(data_dir: Path) -> None:
         - ``documents`` 테이블: 서류 1건 = 1행. ``sha256`` 은 파일 해시,
           ``record_sha256`` 은 체인에 올린 기록 지문, ``storage_name`` 은 실제 저장 파일 이름
         - ``departures`` 테이블: 출항 1건 = 1행. 입항하면 같은 행의 ``arrival_*`` 를 채움
+        - ``capacity_changes`` 테이블: 정원 저장 1번 = 1행. 덮어쓰지 않는 변경 이력
+        - ``boarding_forms`` 테이블: 승객 신고 1건 = 1행. 출항 전에는 ``departure_id`` 가 NULL
 
     예전 DB 에 없는 컬럼은 빈 값으로 추가합니다. 기존 행의 값은 바꾸지 않습니다.
 
@@ -108,6 +119,22 @@ def initialize_storage(data_dir: Path) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_departures_yacht_created
                 ON departures(yacht_id, created_at);
+            CREATE TABLE IF NOT EXISTS capacity_changes (
+                id INTEGER PRIMARY KEY,
+                yacht_id TEXT NOT NULL REFERENCES yachts(id) ON DELETE CASCADE,
+                capacity INTEGER NOT NULL,
+                changed_at TEXT,
+                tx_signature TEXT
+            );
+            CREATE TABLE IF NOT EXISTS boarding_forms (
+                id TEXT PRIMARY KEY,
+                yacht_id TEXT NOT NULL REFERENCES yachts(id) ON DELETE CASCADE,
+                departure_id TEXT REFERENCES departures(id) ON DELETE CASCADE,
+                name TEXT NOT NULL,
+                birth_date TEXT NOT NULL,
+                phone TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
             """
         )
         for table, added in ADDED_COLUMNS.items():
@@ -120,6 +147,13 @@ def initialize_storage(data_dir: Path) -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_departures_at_sea ON departures(yacht_id) "
             f"WHERE {AT_SEA}"
         )
+        # 이력이 생기기 전에 저장한 정원. 언제 저장했는지 몰라서 시각은 비워 둡니다.
+        connection.execute(
+            "INSERT INTO capacity_changes (yacht_id, capacity, tx_signature) "
+            "SELECT id, capacity, capacity_tx_signature FROM yachts "
+            "WHERE capacity IS NOT NULL AND id NOT IN (SELECT yacht_id FROM capacity_changes)"
+        )
+        connection.execute(DELETE_OLD_BOARDING)
         connection.commit()
 
 
@@ -148,13 +182,21 @@ def insert_yacht(
             "WHERE NOT EXISTS (SELECT 1 FROM yachts WHERE vessel_number = ? COLLATE NOCASE)",
             (yacht_id, name, vessel_number, owner_name, created_at, capacity, vessel_number),
         )
+        if cursor.rowcount == 1:
+            _add_capacity_change(connection, yacht_id, capacity, created_at)
         return cursor.rowcount == 1
 
 
-def set_capacity(data_dir: Path, yacht_id: str, capacity: int) -> bool:
+def _add_capacity_change(connection: sqlite3.Connection, yacht_id: str, capacity: int, changed_at: str) -> None:
+    connection.execute(
+        "INSERT INTO capacity_changes (yacht_id, capacity, changed_at) VALUES (?, ?, ?)", (yacht_id, capacity, changed_at)
+    )
+
+
+def set_capacity(data_dir: Path, yacht_id: str, capacity: int, changed_at: str) -> bool:
     """요트 정원을 저장합니다. 없는 요트면 ``False``. 이미 남긴 출항 기록의 정원은 바뀌지 않습니다.
 
-    정원이 달라지면 예전 정원을 올린 거래 번호는 비웁니다.
+    정원이 달라지면 예전 정원을 올린 거래 번호는 비웁니다. 저장할 때마다 변경 이력을 한 줄 남깁니다.
     """
     with closing(connect(data_dir / "app.db")) as connection, connection:
         cursor = connection.execute(
@@ -162,6 +204,8 @@ def set_capacity(data_dir: Path, yacht_id: str, capacity: int) -> bool:
             "capacity_tx_signature = CASE WHEN capacity = ?1 THEN capacity_tx_signature END WHERE id = ?2",
             (capacity, yacht_id),
         )
+        if cursor.rowcount == 1:
+            _add_capacity_change(connection, yacht_id, capacity, changed_at)
         return cursor.rowcount == 1
 
 
@@ -170,6 +214,11 @@ def set_capacity_tx_signature(data_dir: Path, yacht_id: str, capacity: int, tx_s
     with closing(connect(data_dir / "app.db")) as connection, connection:
         connection.execute(
             "UPDATE yachts SET capacity_tx_signature = ? WHERE id = ? AND capacity = ?",
+            (tx_signature, yacht_id, capacity),
+        )
+        connection.execute(
+            "UPDATE capacity_changes SET tx_signature = ? "
+            "WHERE id = (SELECT MAX(id) FROM capacity_changes WHERE yacht_id = ? AND capacity = ?)",
             (tx_signature, yacht_id, capacity),
         )
 
@@ -245,7 +294,7 @@ def find_yacht_history(data_dir: Path, yacht_id: str) -> dict | None:
     Returns:
         ``{id, name, vessel_number, owner_name, created_at, mint_address, capacity, capacity_tx_signature,
         documents: [{kind, sha256, created_at, file_name, canonical_json, record_sha256,
-        tx_signature}, ...]}`` (서류는 올린 순). 예전 서류는 뒤의 네 값이 ``None``.
+        tx_signature}, ...], capacity_changes: [{capacity, changed_at, tx_signature}, ...]}`` (모두 저장한 순). 예전 서류는 뒤의 네 값이 ``None``.
         없는 요트면 ``None``.
     """
     with closing(connect(data_dir / "app.db")) as connection:
@@ -261,7 +310,76 @@ def find_yacht_history(data_dir: Path, yacht_id: str) -> dict | None:
             "FROM documents WHERE yacht_id = ? ORDER BY created_at, rowid",
             (yacht_id,),
         ).fetchall()
-    return {**dict(yacht), "documents": [dict(document) for document in documents]}
+        changes = connection.execute(
+            "SELECT capacity, changed_at, tx_signature FROM capacity_changes WHERE yacht_id = ? ORDER BY id", (yacht_id,)
+        ).fetchall()
+    return {
+        **dict(yacht),
+        "documents": [dict(document) for document in documents],
+        "capacity_changes": [dict(change) for change in changes],
+    }
+
+
+def open_boarding(data_dir: Path, yacht_id: str) -> dict | None:
+    """다음 출항의 승선 신고 링크 토큰과 지금까지 낸 승객 이름. 없는 요트이거나 운항 중이면 ``None``."""
+    with closing(connect(data_dir / "app.db")) as connection, connection:
+        connection.execute(
+            "UPDATE yachts SET boarding_token = ? WHERE id = ? AND boarding_token IS NULL "
+            f"AND NOT EXISTS (SELECT 1 FROM departures WHERE yacht_id = yachts.id AND departures.{AT_SEA})",
+            (uuid.uuid4().hex, yacht_id),
+        )
+        yacht = connection.execute(
+            "SELECT boarding_token FROM yachts WHERE id = ? AND boarding_token IS NOT NULL", (yacht_id,)
+        ).fetchone()
+        if yacht is None:
+            return None
+        forms = connection.execute(
+            "SELECT id, name, created_at FROM boarding_forms WHERE yacht_id = ? AND departure_id IS NULL "
+            "ORDER BY created_at, rowid",
+            (yacht_id,),
+        ).fetchall()
+    return {"token": yacht["boarding_token"], "forms": [dict(form) for form in forms]}
+
+
+def find_boarding_yacht(data_dir: Path, token: str) -> dict | None:
+    """승선 신고 링크의 요트. 이미 출항해서 닫힌 링크면 ``None``."""
+    with closing(connect(data_dir / "app.db")) as connection:
+        row = connection.execute(
+            "SELECT name AS yacht_name, vessel_number FROM yachts WHERE boarding_token = ?", (token,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def insert_boarding_form(data_dir: Path, token: str, name: str, birth_date: str, phone: str, created_at: str) -> bool:
+    """승선 신고 1건을 저장합니다. 링크가 닫혔거나 신고가 이미 정원만큼 찼으면 ``False``."""
+    with closing(connect(data_dir / "app.db")) as connection, connection:
+        connection.execute(DELETE_OLD_BOARDING)
+        cursor = connection.execute(
+            "INSERT INTO boarding_forms (id, yacht_id, name, birth_date, phone, created_at) "
+            "SELECT ?, id, ?, ?, ?, ? FROM yachts WHERE boarding_token = ? AND capacity > "
+            "(SELECT COUNT(*) FROM boarding_forms WHERE yacht_id = yachts.id AND departure_id IS NULL)",
+            (uuid.uuid4().hex, name, birth_date, phone, created_at, token),
+        )
+        return cursor.rowcount == 1
+
+
+def delete_boarding_form(data_dir: Path, yacht_id: str, form_id: str) -> bool:
+    """타지 않기로 한 승객의 신고를 지웁니다. 이미 출항한 신고는 지우지 않고 ``False``."""
+    with closing(connect(data_dir / "app.db")) as connection, connection:
+        cursor = connection.execute(
+            "DELETE FROM boarding_forms WHERE id = ? AND yacht_id = ? AND departure_id IS NULL", (form_id, yacht_id)
+        )
+        return cursor.rowcount == 1
+
+
+def find_departure_boarding(data_dir: Path, departure_id: str) -> list[dict]:
+    """그 출항에 탄 승객의 신고 내용. 석 달이 지나 지운 신고는 없습니다."""
+    with closing(connect(data_dir / "app.db")) as connection:
+        rows = connection.execute(
+            "SELECT name, birth_date, phone FROM boarding_forms WHERE departure_id = ? ORDER BY created_at, rowid",
+            (departure_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
 
 
 def _departure_row_to_dict(row: sqlite3.Row) -> dict:
@@ -347,15 +465,31 @@ def insert_departure(
     sha256: str,
     created_at: str,
     capacity: int | None = None,
+    crew_count: int | None = None,
+    boarding_forms: int = 0,
 ) -> bool:
-    """출항 기록 1건을 저장합니다. 이 요트가 이미 운항 중이면 저장하지 않고 ``False``."""
+    """출항 기록 1건을 저장합니다. 이 요트가 이미 운항 중이면 저장하지 않고 ``False``.
+
+    저장하면 기다리던 승선 신고를 이 출항에 묶고 신고 링크를 닫습니다.
+
+    Raises:
+        BoardingMismatch: 기다리는 승선 신고가 ``boarding_forms`` 건이 아닌 경우.
+    """
     with closing(connect(data_dir / "app.db")) as connection, connection:
-        cursor = connection.execute(
+        # 세는 동안 새 신고가 끼어들지 않게 먼저 잠급니다.
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute(f"SELECT 1 FROM departures WHERE yacht_id = ? AND {AT_SEA}", (yacht_id,)).fetchone():
+            return False
+        waiting = connection.execute(
+            "SELECT COUNT(*) FROM boarding_forms WHERE yacht_id = ? AND departure_id IS NULL", (yacht_id,)
+        ).fetchone()[0]
+        if waiting != boarding_forms:
+            raise BoardingMismatch
+        connection.execute(
             "INSERT INTO departures "
             "(id, yacht_id, inspector_name, passenger_count, checks_json, "
-            "manifest_file_name, manifest_file_sha256, canonical_json, sha256, created_at, capacity) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-            f"ON CONFLICT (yacht_id) WHERE {AT_SEA} DO NOTHING",
+            "manifest_file_name, manifest_file_sha256, canonical_json, sha256, created_at, capacity, crew_count) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 departure_id,
                 yacht_id,
@@ -368,9 +502,14 @@ def insert_departure(
                 sha256,
                 created_at,
                 capacity,
+                crew_count,
             ),
         )
-        return cursor.rowcount == 1
+        connection.execute(
+            "UPDATE boarding_forms SET departure_id = ? WHERE yacht_id = ? AND departure_id IS NULL", (departure_id, yacht_id)
+        )
+        connection.execute("UPDATE yachts SET boarding_token = NULL WHERE id = ?", (yacht_id,))
+        return True
 
 
 def set_arrival(data_dir: Path, departure_id: str, arrived_at: str, arrival_json: str, arrival_sha256: str) -> bool:

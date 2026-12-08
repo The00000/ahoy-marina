@@ -28,8 +28,9 @@ import os
 import re
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, Response
@@ -45,8 +46,10 @@ from chain import create_yacht_token, record_capacity, record_hash, service_wall
 # 로그인 없이 볼 수 있는 경로(GET 만): 공개 조회·확인 페이지, 그 페이지가 읽는 원본과 목록, QR, 정적 파일.
 # 쓰기와 업체·관리자 화면은 계속 Basic Auth 로 잠급니다.
 PUBLIC_PATH = re.compile(
-    r"^/(assets/.+|check|verify/[0-9a-f]{32}(/qr\.svg)?|public/departures(/[0-9a-f]{32})?)$"
+    r"^/(assets/.+|check|(verify|board)/[0-9a-f]{32}(/qr\.svg)?|public/departures(/[0-9a-f]{32})?|public/boarding/[0-9a-f]{32})$"
 )
+# 로그인 없이 쓸 수 있는 유일한 POST: 승객의 승선 신고. 출항 때마다 바뀌는 링크를 알아야 보낼 수 있습니다.
+PUBLIC_POST_PATH = re.compile(r"^/public/boarding/[0-9a-f]{32}$")
 # 관리자 계정만 하는 일: 관리자 화면, 요트 등록, 정원 수정, 서류 업로드. 대여업체 계정은 현장 앱(출항·입항)만 씁니다.
 ADMIN_WRITE_PATH = re.compile(r"^/yachts(/[^/]+/documents)?$")
 # 출항 전 점검 4항목. 화면(checklist.js)과 같은 이름이고, 서버도 네 개가 모두 있는지 검사합니다.
@@ -118,12 +121,46 @@ class YachtUpdate(BaseModel):
 class DepartureCreate(BaseModel):
     """출항 전 체크리스트(``POST /yachts/{yacht_id}/departures``) 요청 스키마.
 
-    ``passenger_count`` 는 선원을 포함한 승선 인원입니다.
+    ``passenger_count`` 는 선원을 포함한 승선 인원이고, 승선 신고 수 + ``crew_count`` 와 같아야 합니다.
     개인정보(점검자·승객 이름)는 받지 않습니다. 모르는 필드는 무시됩니다.
     """
 
     passenger_count: int = Field(ge=1, le=200)
+    crew_count: int = Field(ge=0, le=200)
     checks: dict[str, bool] = Field(min_length=1)
+
+
+class BoardingCreate(BaseModel):
+    """승객의 승선 신고(``POST /public/boarding/{token}``) 요청 스키마. 공개 화면과 체인에는 쓰지 않습니다."""
+
+    name: str = Field(min_length=1, max_length=50)
+    birth_date: date
+    phone: str = Field(max_length=30)
+    agreed: Literal[True]
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("이름을 입력해 주세요.")
+        return value.strip()
+
+    @field_validator("birth_date")
+    @classmethod
+    def born_already(cls, value: date) -> date:
+        # 한국 날짜 기준. 120년보다 오래된 날짜는 잘못 누른 것으로 봅니다.
+        today = datetime.now(timezone(timedelta(hours=9))).date()
+        if not today.year - 120 <= value.year or value > today:
+            raise ValueError("생년월일을 확인해 주세요.")
+        return value
+
+    @field_validator("phone")
+    @classmethod
+    def digits_only(cls, value: str) -> str:
+        digits = re.sub(r"[\s()+-]", "", value)
+        if not re.fullmatch(r"[0-9]{9,15}", digits):
+            raise ValueError("연락처를 확인해 주세요.")
+        return digits
 
 
 def login_required() -> HTMLResponse:
@@ -210,7 +247,8 @@ def create_app(
             인증 성공이면 원래 API 의 응답. 실패면 401 + ``WWW-Authenticate`` 헤더
             (브라우저가 로그인 창을 띄웁니다).
         """
-        if request.method == "GET" and PUBLIC_PATH.match(request.url.path):
+        public = {"GET": PUBLIC_PATH, "POST": PUBLIC_POST_PATH}.get(request.method)
+        if public and public.match(request.url.path):
             return await call_next(request)
         authorization = request.headers.get("authorization", "")
         operator = getattr(app.state, "operator_auth", None)
@@ -253,15 +291,66 @@ def create_app(
         """``GET /verify/{id}`` : 공개 확인 페이지. 로그인 없이 열리고, 검증은 브라우저가 합니다."""
         return Path(__file__).with_name("verify.html").read_text(encoding="utf-8")
 
-    @app.get("/verify/{departure_id}/qr.svg")
-    def verify_qr(departure_id: str, request: Request) -> Response:
-        """``GET /verify/{id}/qr.svg`` : 공개 확인 페이지 주소를 담은 QR 코드(SVG)."""
+    def qr_code(request: Request, path: str) -> Response:
+        """우리 사이트의 ``path`` 주소를 담은 QR 코드(SVG)."""
         # Funnel 같은 HTTPS 프록시 뒤에서는 요청 주소가 http:// 로 보여서, 외부 주소를 설정으로 받습니다.
         public_url = os.environ.get("AHOY_PUBLIC_URL", "").rstrip("/")
-        url = f"{public_url}/verify/{departure_id}" if public_url else str(request.url_for("verify_page", departure_id=departure_id))
+        url = f"{public_url or str(request.base_url).rstrip('/')}{path}"
         buffer = io.BytesIO()
         segno.make(url, error="m").save(buffer, kind="svg", scale=6, border=2, dark="#0d1b2a", xmldecl=False)
         return Response(buffer.getvalue(), media_type="image/svg+xml")
+
+    @app.get("/verify/{departure_id}/qr.svg")
+    def verify_qr(departure_id: str, request: Request) -> Response:
+        """``GET /verify/{id}/qr.svg`` : 공개 확인 페이지 QR."""
+        return qr_code(request, f"/verify/{departure_id}")
+
+    @app.get("/board/{token}/qr.svg")
+    def board_qr(token: str, request: Request) -> Response:
+        """``GET /board/{token}/qr.svg`` : 승선 신고 페이지 QR."""
+        return qr_code(request, f"/board/{token}")
+
+    @app.get("/board/{token}", response_class=HTMLResponse)
+    def board_page(token: str) -> str:
+        """``GET /board/{token}`` : 승객이 자기 휴대폰으로 여는 승선 신고 페이지(``app/board.html``)."""
+        return Path(__file__).with_name("board.html").read_text(encoding="utf-8")
+
+    @app.get("/public/boarding/{token}")
+    def public_boarding(token: str) -> dict:
+        """``GET /public/boarding/{token}`` : 승선 신고할 요트 이름과 선박번호. 출항해서 닫힌 링크면 404."""
+        yacht = storage.find_boarding_yacht(data_dir, token)
+        if yacht is None:
+            raise HTTPException(status_code=404, detail="닫힌 승선 신고예요. 직원에게 새 QR을 보여 달라고 해 주세요.")
+        return yacht
+
+    @app.post("/public/boarding/{token}", status_code=201)
+    def create_boarding(token: str, payload: BoardingCreate) -> dict:
+        """``POST /public/boarding/{token}`` : 승객 1명의 승선 신고를 저장합니다."""
+        yacht = public_boarding(token)
+        if not storage.insert_boarding_form(
+            data_dir, token, payload.name, payload.birth_date.isoformat(), payload.phone, now_utc()
+        ):
+            raise HTTPException(status_code=409, detail="승선 신고가 정원만큼 찼어요. 직원에게 알려 주세요.")
+        return yacht
+
+    @app.get("/yachts/{yacht_id}/boarding")
+    def yacht_boarding(yacht_id: str) -> dict:
+        """``GET /yachts/{id}/boarding`` : 다음 출항의 승선 신고 링크 토큰과 신고한 승객 이름."""
+        boarding = storage.open_boarding(data_dir, yacht_id)
+        if boarding is None:
+            raise HTTPException(status_code=409, detail="운항 중이거나 없는 요트라 승선 신고를 받을 수 없어요.")
+        return boarding
+
+    @app.delete("/yachts/{yacht_id}/boarding/{form_id}", status_code=204)
+    def remove_boarding(yacht_id: str, form_id: str) -> None:
+        """``DELETE /yachts/{id}/boarding/{신고ID}`` : 타지 않는 승객의 신고를 출항 전에 뺍니다."""
+        if not storage.delete_boarding_form(data_dir, yacht_id, form_id):
+            raise HTTPException(status_code=404, detail="이미 빠졌거나 출항한 신고예요.")
+
+    @app.get("/departures/{departure_id}/boarding")
+    def departure_boarding(departure_id: str) -> list[dict]:
+        """``GET /departures/{id}/boarding`` : 그 출항의 승객 명단(로그인 필요). 석 달 뒤에는 비어 있습니다."""
+        return storage.find_departure_boarding(data_dir, departure_id)
 
     @app.get("/check", response_class=HTMLResponse)
     def check_page() -> str:
@@ -372,7 +461,7 @@ def create_app(
 
         체인이 실패해도 정원은 저장합니다. 같은 정원을 다시 저장하면 다시 올립니다.
         """
-        if not storage.set_capacity(data_dir, yacht_id, payload.capacity):
+        if not storage.set_capacity(data_dir, yacht_id, payload.capacity, now_utc()):
             raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
         return {
             "id": yacht_id,
@@ -501,7 +590,7 @@ def create_app(
         """``POST /yachts/{yacht_id}/departures`` : 출항 체크리스트를 저장하고 해시를 온체인에 기록합니다.
 
         Raises:
-            HTTPException: 없는 요트(404), 점검 누락·정원 초과(422), 정원 미입력·이미 운항 중(409).
+            HTTPException: 없는 요트(404), 점검 누락·정원 초과(422), 정원 미입력·이미 운항 중·승선 신고 수 불일치(409).
         """
         yacht = storage.find_yacht_history(data_dir, yacht_id)
         if yacht is None:
@@ -516,30 +605,40 @@ def create_app(
                 status_code=422, detail=f"정원 {capacity}명을 넘었어요. 선원을 포함해 {capacity}명까지 탈 수 있어요."
             )
 
+        boarding_forms = payload.passenger_count - payload.crew_count
         departure_id = uuid.uuid4().hex
         created_at = now_utc()
         canonical_json, digest = fingerprint({
-            "schema": "ahoy:departure:v2",
+            "schema": "ahoy:departure:v3",
             "yacht_id": yacht_id,
             "passenger_count": payload.passenger_count,
+            "crew_count": payload.crew_count,
+            "boarding_forms": boarding_forms,
             "capacity": capacity,
             "checks": payload.checks,
             "created_at": created_at,
         })
-        saved = storage.insert_departure(
-            data_dir=data_dir,
-            departure_id=departure_id,
-            yacht_id=yacht_id,
-            inspector_name="",
-            passenger_count=payload.passenger_count,
-            checks_json=json.dumps(payload.checks, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
-            manifest_file_name=None,
-            manifest_file_sha256=None,
-            canonical_json=canonical_json,
-            sha256=digest,
-            created_at=created_at,
-            capacity=capacity,
-        )
+        try:
+            saved = storage.insert_departure(
+                data_dir=data_dir,
+                departure_id=departure_id,
+                yacht_id=yacht_id,
+                inspector_name="",
+                passenger_count=payload.passenger_count,
+                checks_json=json.dumps(payload.checks, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+                manifest_file_name=None,
+                manifest_file_sha256=None,
+                canonical_json=canonical_json,
+                sha256=digest,
+                created_at=created_at,
+                capacity=capacity,
+                crew_count=payload.crew_count,
+                boarding_forms=boarding_forms,
+            )
+        except storage.BoardingMismatch:
+            raise HTTPException(
+                status_code=409, detail="승선 신고 수와 선원 수를 더한 값이 승선 인원과 달라요. 명단을 다시 확인해 주세요."
+            ) from None
         if not saved:
             raise HTTPException(status_code=409, detail="이미 운항 중인 요트예요. 입항을 먼저 기록해 주세요.")
         return send_to_chain(departure_id)

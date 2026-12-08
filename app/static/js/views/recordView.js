@@ -10,14 +10,16 @@ import { el, formatDateTime, recordBadge } from "./dom.js";
  * @param {HTMLElement} container
  * @param {object} yacht
  * @param {object} record
- * @param {{ onArrive: (button) => void, onResend: (button) => void, onBackToYachts: () => void }} handlers
+ * @param {{ loadBoarding: () => Promise<object[]>, onArrive: (button) => void, onResend: (button) => void, onBackToYachts: () => void }} handlers
  */
-export function renderRecordView(container, yacht, record, { onArrive, onResend, onBackToYachts }) {
+export function renderRecordView(container, yacht, record, { loadBoarding, onArrive, onResend, onBackToYachts }) {
   const ready = Boolean(record.tx_signature);
   const atSea = record.capacity && !record.arrived_at;
   const facts = [fact("승선 인원", record.capacity ? `${record.passenger_count}명 / 정원 ${record.capacity}명` : `${record.passenger_count}명`)];
+  const boarded = record.crew_count === null ? 0 : record.passenger_count - record.crew_count;
+  if (record.crew_count !== null) facts.push(fact("구성", `승객 신고 ${boarded}명, 선원 ${record.crew_count}명`));
   if (record.capacity) facts.push(fact("입항", record.arrived_at ? formatDateTime(record.arrived_at) : "운항 중"));
-  // 예전 기록에만 점검자 이름이 남아 있어요. 새 기록은 개인정보를 받지 않아요.
+  // 예전 기록에만 점검자 이름이 남아 있어요. 새 기록의 원본에는 개인정보가 없어요.
   if (record.inspector_name) facts.push(fact("점검자", record.inspector_name));
 
   const sheet = el("section", `sheet crop ${ready ? "ok" : "warn"}`, [
@@ -63,6 +65,8 @@ export function renderRecordView(container, yacht, record, { onArrive, onResend,
     ]));
   }
 
+  if (boarded) container.append(passengerList(boarded, loadBoarding));
+
   container.append(atSea
     ? actionButton("btn record-next", `${yacht.name} 입항`, onArrive)
     : actionButton("btn record-next", "요트 목록으로", onBackToYachts));
@@ -92,6 +96,24 @@ export function renderHistoryView(container, entries, { onSelectRecord }) {
     pick.addEventListener("click", () => onSelectRecord(entry));
     return el("li", "", [pick]);
   })));
+}
+
+/** 승객 명단은 사고 때처럼 필요할 때만 펼쳐서 불러와요. */
+function passengerList(count, loadBoarding) {
+  const body = el("ul", "boarding-names");
+  const details = el("details", "raw", [el("summary", "", `승객 명단 ${count}명 보기`), body]);
+  details.addEventListener("toggle", async () => {
+    if (!details.open) return;
+    try {
+      const people = await loadBoarding();
+      body.replaceChildren(...(people.length
+        ? people.map((person) => el("li", "", [el("strong", "", person.name), el("span", "", `${person.birth_date}, ${person.phone}`)]))
+        : [el("li", "", "석 달이 지나 승객 정보를 지웠어요")]));
+    } catch (error) {
+      body.replaceChildren(el("li", "", error.message || String(error)));
+    }
+  });
+  return details;
 }
 
 function actionButton(className, text, onClick) {

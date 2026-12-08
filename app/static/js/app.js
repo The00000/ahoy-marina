@@ -6,7 +6,9 @@
  * 화면 상태를 ``history.state`` 에 담아 뒤로 가기·새로고침이 보던 화면을 그대로 되살립니다.
  */
 
-import { createDeparture, getYachtHistory, listYachts, recordArrival, resendToChain } from "./api/client.js";
+import {
+  createDeparture, getBoarding, getDepartureBoarding, getYachtHistory, listYachts, recordArrival, removeBoarding, resendToChain,
+} from "./api/client.js";
 import { renderChecklist } from "./views/checklist.js";
 import { renderHistoryView, renderRecordView } from "./views/recordView.js";
 import { renderYachtList } from "./views/yachtList.js";
@@ -94,6 +96,7 @@ async function render(next) {
     const record = departures.find((departure) => departure.id === next.record.id);
     if (!record) throw new Error("출항 기록을 찾지 못했어요.");
     renderRecordView(contentEl, yacht, record, {
+      loadBoarding: () => getDepartureBoarding(record.id),
       onArrive: (button) => arrive(yacht, record.id, button),
       onResend: (button) => act(button, () => resendToChain(record.id), (sent) => (
         sent.tx_signature && (!sent.arrival_sha256 || sent.arrival_tx_signature)
@@ -115,6 +118,8 @@ async function render(next) {
       return;
     }
     renderChecklist(contentEl, yacht, {
+      loadBoarding: () => getBoarding(yacht.id),
+      onRemoveBoarding: (formId) => removeBoarding(yacht.id, formId),
       async onSubmitChecklist(payload) {
         try {
           const record = await createDeparture(yacht.id, payload);

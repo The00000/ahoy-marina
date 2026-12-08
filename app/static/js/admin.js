@@ -4,14 +4,16 @@
  *   #/new                      요트 등록
  *   #/yachts/{id}              요트 상세 (토큰·서류 목록·출항 기록)
  *   #/yachts/{id}/documents    서류 올리기
+ *   #/yachts/{id}/chain        체인 기록 (정원·서류·출항의 원본과 체인 값 비교)
  */
 
 import { getYachtHistory, listYachts, registerYacht, setCapacity, uploadDocument } from "./api/client.js";
 import { explorerTxUrl, shortHash } from "./domain/canonical.js";
+import { renderChainLog } from "./views/chainLog.js";
 import { el, formatDateTime, recordBadge } from "./views/dom.js";
 
 const statusEl = document.getElementById("status");
-const views = ["list-view", "new-view", "detail-view", "upload-view"].map((id) => document.getElementById(id));
+const views = ["list-view", "new-view", "detail-view", "upload-view", "chain-view"].map((id) => document.getElementById(id));
 const tableEl = document.getElementById("yacht-table");
 const yachtForm = document.getElementById("yacht-form");
 const capacityForm = document.getElementById("capacity-form");
@@ -88,6 +90,7 @@ async function renderDetail(yachtId) {
   const yacht = await getYachtHistory(yachtId);
   document.getElementById("detail-name").textContent = yacht.name;
   document.getElementById("upload-link").href = `#/yachts/${encodeURIComponent(yachtId)}/documents`;
+  document.getElementById("chain-link").href = `#/yachts/${encodeURIComponent(yachtId)}/chain`;
   document.getElementById("detail-meta").replaceChildren(
     el("span", "", yacht.vessel_number), el("span", "", `선주 ${yacht.owner_name}`), el("span", "", `${formatDateTime(yacht.created_at)} 등록`)
   );
@@ -135,8 +138,9 @@ async function renderDetail(yachtId) {
 }
 
 function parseHash() {
-  const [, yachtId, upload] = location.hash.match(/^#\/yachts\/([^/]+)(\/documents)?$/) || [];
-  if (yachtId) return { view: upload ? "upload-view" : "detail-view", yachtId: decodeURIComponent(yachtId) };
+  const [, yachtId, page = ""] = location.hash.match(/^#\/yachts\/([^/]+)(?:\/(documents|chain))?$/) || [];
+  const view = { documents: "upload-view", chain: "chain-view" }[page] || "detail-view";
+  if (yachtId) return { view, yachtId: decodeURIComponent(yachtId) };
   return { view: location.hash === "#/new" ? "new-view" : "list-view" };
 }
 
@@ -155,6 +159,12 @@ async function route() {
     const detail = `#/yachts/${encodeURIComponent(yachtId)}`;
     document.getElementById("upload-for").textContent = `${yacht.name} (${yacht.vessel_number})`;
     document.getElementById("upload-back").href = detail;
+  }
+  if (view === "chain-view") {
+    const yacht = await getYachtHistory(yachtId);
+    document.getElementById("chain-for").textContent = `${yacht.name} (${yacht.vessel_number})`;
+    document.getElementById("chain-back").href = `#/yachts/${encodeURIComponent(yachtId)}`;
+    renderChainLog(document.getElementById("chain-log"), yacht);
   }
   window.scrollTo({ top: 0 });
 }
