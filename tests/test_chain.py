@@ -155,6 +155,14 @@ class RecordHashTests(unittest.TestCase):
         """지갑 파일이 없으면 아무것도 보내지 않고 ``None`` 입니다."""
         self.assertIsNone(chain.record_hash("yacht-1", "ab" * 32))
 
+    def test_record_capacity_writes_readable_number(self):
+        """정원은 해시가 아니라 숫자 그대로 남아 탐색기에서 읽을 수 있습니다."""
+        self.key_path.write_text(json.dumps(list(bytes(Keypair()))))
+        with patch.object(solana_memo, "SolanaRpc"), \
+                patch.object(solana_memo, "build_memo_transaction") as build:
+            chain.record_capacity("yacht-1", 10)
+        self.assertEqual(build.call_args.args[1], "ahoy:v1:capacity:yacht-1:10")
+
     def test_service_wallet_address_is_public_key_or_none(self):
         """지갑이 있으면 공개 주소, 없거나 깨졌으면 ``None`` 입니다."""
         self.assertIsNone(chain.service_wallet_address())

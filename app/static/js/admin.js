@@ -80,6 +80,18 @@ function departureNote(dep) {
   return `${dep.passenger_count} / ${dep.capacity}명, ${dep.arrived_at ? `${formatDateTime(dep.arrived_at).slice(5)} 입항` : "운항 중"}`;
 }
 
+/** 정원 입력칸과, 그 정원이 공개 기록에 있는지 한 줄 */
+function renderCapacity({ capacity, capacity_tx_signature: signature }) {
+  capacityForm.elements.capacity.value = capacity ?? "";
+  capacityForm.classList.toggle("is-needed", !capacity);
+  const note = document.getElementById("capacity-note");
+  if (signature) {
+    note.replaceChildren(`공개 기록에 ${capacity}명으로 남겼어요. `, externalLink("Solana 탐색기에서 보기", explorerTxUrl(signature)));
+  } else {
+    note.textContent = capacity ? "이 정원은 아직 공개 기록에 없어요. 저장을 누르면 남겨요." : "정원을 저장해야 출항할 수 있어요.";
+  }
+}
+
 async function renderDetail(yachtId) {
   const yacht = await getYachtHistory(yachtId);
   document.getElementById("detail-name").textContent = yacht.name;
@@ -88,12 +100,11 @@ async function renderDetail(yachtId) {
     el("span", "", yacht.vessel_number), el("span", "", `선주 ${yacht.owner_name}`), el("span", "", `${formatDateTime(yacht.created_at)} 등록`)
   );
 
-  capacityForm.elements.capacity.value = yacht.capacity ?? "";
-  capacityForm.classList.toggle("is-needed", !yacht.capacity);
+  renderCapacity(yacht);
 
   document.getElementById("detail-token").replaceChildren(...(yacht.mint_address
     ? [
-      el("p", "", [el("strong", "badge-ok", "토큰 발행됨"), "이 요트 몫으로 1개만 발행했어요. 체인에는 요트 ID만 있고 이름은 없어요."]),
+      el("p", "", [el("strong", "badge-ok", "토큰 발행됨"), "이 요트 몫으로 1개만 발행했어요. 토큰에는 요트 ID만 있고 이름은 없어요."]),
       externalLink("Solana 탐색기에서 토큰 보기", `https://explorer.solana.com/address/${encodeURIComponent(yacht.mint_address)}?cluster=devnet`),
     ]
     : [el("p", "", [el("strong", "badge-warn", "토큰 미발행"), "등록할 때 체인 발행에 실패했어요. 지갑과 네트워크 설정을 확인해 주세요."])]));
@@ -163,8 +174,8 @@ yachtForm.addEventListener("submit", async (event) => {
     const yacht = await registerYacht({ ...fields, capacity: Number(fields.capacity) });
     yachtForm.reset();
     nextStatus = yacht.mint_address
-      ? [`${yacht.name}을 등록하고 토큰을 발행했어요.`, "success"]
-      : [`${yacht.name}을 등록했지만 토큰은 발행하지 못했어요.`, ""];
+      ? [`${yacht.name} 등록과 토큰 발행을 마쳤어요.`, "success"]
+      : [`${yacht.name} 등록은 마쳤지만 토큰은 발행하지 못했어요.`, ""];
     location.hash = `#/yachts/${encodeURIComponent(yacht.id)}`;
   } catch (error) {
     setStatus(error.message || String(error), "error");
@@ -174,12 +185,19 @@ yachtForm.addEventListener("submit", async (event) => {
 capacityForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const { yachtId } = parseHash();
+  const button = capacityForm.querySelector("button");
+  button.disabled = true;
   try {
-    const { capacity } = await setCapacity(yachtId, Number(capacityForm.elements.capacity.value));
-    capacityForm.classList.remove("is-needed");
-    setStatus(`정원을 ${capacity}명으로 저장했어요.`, "success");
+    const saved = await setCapacity(yachtId, Number(capacityForm.elements.capacity.value));
+    if (parseHash().yachtId !== yachtId) return;
+    renderCapacity(saved);
+    setStatus(...(saved.capacity_tx_signature
+      ? [`정원을 ${saved.capacity}명으로 저장하고 공개 기록에 남겼어요.`, "success"]
+      : [`정원을 ${saved.capacity}명으로 저장했지만 공개 기록에는 남기지 못했어요.`, ""]));
   } catch (error) {
     setStatus(error.message || String(error), "error");
+  } finally {
+    button.disabled = false;
   }
 });
 

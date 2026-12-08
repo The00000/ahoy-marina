@@ -67,6 +67,7 @@ erDiagram
 | `created_at` | `TEXT NOT NULL` | 등록 시각 |
 | `mint_address` | `TEXT`, NULL 가능 | 발행 전송 후 저장한 SPL 토큰 mint 주소. 발행을 건너뛰거나 전송이 실패하면 NULL |
 | `capacity` | `INTEGER`, NULL 가능 | 선원을 포함한 최대 승선 인원. 이 열이 생기기 전에 등록한 요트는 관리자가 입력할 때까지 NULL이고 출항 기록을 저장할 수 없다 |
+| `capacity_tx_signature` | `TEXT`, NULL 가능 | 지금 정원을 올린 거래 서명. 아직 올리지 않았거나 전송이 실패하면 NULL |
 
 요트 등록 API는 `name`과 `owner_name`을 각각 1~200자, `vessel_number`를 1~100자, `capacity`를 1~200으로 검사한다. 길이 검사를 통과한 문자열의 앞뒤 공백을 제거하고, 공백만 남으면 거절한다. 정원은 `PATCH /yachts/{id}`로 바꿀 수 있고, 이미 남긴 출항 기록의 정원은 바뀌지 않는다.
 
@@ -193,11 +194,22 @@ ahoy:v1:<요트ID>:<SHA-256 64자리 소문자 16진수>
 - Memo 명령에는 서비스 지갑을 서명자로 넣고, 서비스 지갑이 거래 수수료를 부담한다.
 - 거래 서명은 서류는 `documents.tx_signature`, 출항은 `departures.tx_signature`, 입항은 `departures.arrival_tx_signature`에 저장한다. 예전 서류의 거래 서명은 저장하지 않았다.
 
+### 5.4 정원의 Memo
+
+요트를 등록하거나 정원을 저장할 때마다 별도 거래로 정원을 숫자 그대로 남긴다.
+
+```text
+ahoy:v1:capacity:<요트ID>:<정원>
+```
+
+출항 인원은 체인이 아니라 서버가 DB의 정원으로 제한한다. DB에는 지금 정원의 거래 서명만 있고, 이전 정원의 거래는 체인에 남는다. 공개 확인 화면은 이 Memo를 대조하지 않는다.
+
 ## 6. 저장과 체인 전송의 순서 및 실패 시 상태
 
 | 작업 | 순서 | 체인 실패 시 애플리케이션 상태 |
 |---|---|---|
 | 요트 등록 | DB에 요트 추가 → 토큰 전송 → 반환된 mint 주소 저장 | 요트 등록은 성공하며 `mint_address`는 NULL로 남을 수 있다. 주소가 있으면 RPC 전송 후 반환된 값이다. |
+| 정원 등록·변경 | DB에 정원 저장 → Memo 전송 → 반환된 서명 저장 | 정원은 저장되고 `capacity_tx_signature`는 NULL이다. 관리자가 다시 저장하면 다시 전송한다. |
 | 서류 업로드 | 파일 저장 → 서류 행 저장 → Memo 전송 → 반환된 서명 저장 | 파일과 서류 행은 남고 `tx_signature`는 NULL이다. 서류는 다시 보내기가 없다. |
 | 출항·입항 | 원본 JSON과 해시를 DB에 저장 → Memo 전송 → 반환된 서명 저장 | 기록은 남고 서명은 NULL이다. 화면의 [다시 보내기](`POST /departures/{id}/chain`)로 다시 전송한다. |
 

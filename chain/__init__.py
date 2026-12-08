@@ -2,6 +2,7 @@
 
     app/main.py register_yacht ──▶ create_yacht_token(yacht_id) ──▶ solana_token.mint_yacht_token
     app/main.py 서류·출항·입항 ──▶ record_hash(yacht_id, hash)  ──▶ solana_memo.send_memo
+    app/main.py 정원 등록·변경 ──▶ record_capacity(yacht_id, n) ──▶ solana_memo.send_memo
     app/main.py 공개 원본 ───────▶ service_wallet_address()      ──▶ solana_memo.load_keypair
     chain/devnet_check.py ──────▶ read_recorded_hash(yacht_id, sig) ─▶ solana_memo.read_memo
 
@@ -43,6 +44,14 @@ def record_hash(yacht_id: str, hash: str) -> str | None:
         return None
     logger.info("record_hash sent for yacht_id=%s signature=%s", yacht_id, signature)
     return signature
+
+
+def record_capacity(yacht_id: str, capacity: int) -> str | None:
+    """요트 정원을 ``ahoy:v1:capacity:<요트ID>:<정원>`` Memo 로 남깁니다. 실패하면 ``record_hash`` 처럼 ``None``.
+
+    정원은 개인정보가 아니라서 해시로 가리지 않고, 탐색기에서 바로 읽히게 숫자 그대로 올립니다.
+    """
+    return record_hash(f"capacity:{yacht_id}", str(capacity))
 
 
 def service_wallet_address() -> str | None:

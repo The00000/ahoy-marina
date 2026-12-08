@@ -1,6 +1,6 @@
 # chain/
 
-All on-chain code lives here. `app/` only calls `create_yacht_token`, `record_hash` and `service_wallet_address`.
+All on-chain code lives here. `app/` only calls `create_yacht_token`, `record_capacity`, `record_hash` and `service_wallet_address`.
 
 ```
 register → chain.create_yacht_token → SPL token (supply 1, decimals 0) → mint address (stored in DB)
@@ -10,7 +10,7 @@ public verify page → chain.service_wallet_address → wallet public key (compa
 
 - Yacht token: one transaction creates the mint, mints 1 to the service wallet, removes the mint authority (supply stays 1) and adds memo `ahoy:v1:yacht:<yacht_id>`. Linking document hashes to the mint comes later.
 
-- Program: SPL Memo (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`); memo text `ahoy:v1:<yacht_id>:<sha256>`
+- Program: SPL Memo (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`); memo text `ahoy:v1:<yacht_id>:<sha256>`, or `ahoy:v1:capacity:<yacht_id>:<number>` when a capacity is set or changed
 - Network: devnet only (`AHOY_SOLANA_RPC_URL` must contain `devnet` or be local)
 - Wallet: `/secrets/solana-devnet.json` (override with `AHOY_SOLANA_KEYPAIR`). Never printed or logged.
 - No wallet or chain error → `record_hash` returns `None` and uploads and departures keep working. Departures and arrivals can be resent with `POST /departures/{id}/chain`.

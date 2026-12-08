@@ -17,7 +17,7 @@ from pathlib import Path
 
 # 처음 배포한 뒤에 늘어난 컬럼. 새 DB 도 예전 DB 도 시작할 때 여기서 추가합니다.
 ADDED_COLUMNS = {
-    "yachts": {"mint_address": "TEXT", "capacity": "INTEGER"},
+    "yachts": {"mint_address": "TEXT", "capacity": "INTEGER", "capacity_tx_signature": "TEXT"},
     "documents": {"file_name": "TEXT", "canonical_json": "TEXT", "record_sha256": "TEXT", "tx_signature": "TEXT"},
     "departures": {
         "capacity": "INTEGER", "arrived_at": "TEXT", "arrival_json": "TEXT",
@@ -152,10 +152,26 @@ def insert_yacht(
 
 
 def set_capacity(data_dir: Path, yacht_id: str, capacity: int) -> bool:
-    """요트 정원을 저장합니다. 없는 요트면 ``False``. 이미 남긴 출항 기록의 정원은 바뀌지 않습니다."""
+    """요트 정원을 저장합니다. 없는 요트면 ``False``. 이미 남긴 출항 기록의 정원은 바뀌지 않습니다.
+
+    정원이 달라지면 예전 정원을 올린 거래 번호는 비웁니다.
+    """
     with closing(connect(data_dir / "app.db")) as connection, connection:
-        cursor = connection.execute("UPDATE yachts SET capacity = ? WHERE id = ?", (capacity, yacht_id))
+        cursor = connection.execute(
+            "UPDATE yachts SET capacity = ?1, "
+            "capacity_tx_signature = CASE WHEN capacity = ?1 THEN capacity_tx_signature END WHERE id = ?2",
+            (capacity, yacht_id),
+        )
         return cursor.rowcount == 1
+
+
+def set_capacity_tx_signature(data_dir: Path, yacht_id: str, capacity: int, tx_signature: str) -> None:
+    """정원을 올린 거래 번호를 저장합니다. 보내는 사이 정원이 또 바뀌었으면 저장하지 않습니다."""
+    with closing(connect(data_dir / "app.db")) as connection, connection:
+        connection.execute(
+            "UPDATE yachts SET capacity_tx_signature = ? WHERE id = ? AND capacity = ?",
+            (tx_signature, yacht_id, capacity),
+        )
 
 
 def set_mint_address(data_dir: Path, yacht_id: str, mint_address: str) -> None:
@@ -227,14 +243,14 @@ def find_yacht_history(data_dir: Path, yacht_id: str) -> dict | None:
         yacht_id: 요트 ID.
 
     Returns:
-        ``{id, name, vessel_number, owner_name, created_at, mint_address, capacity,
+        ``{id, name, vessel_number, owner_name, created_at, mint_address, capacity, capacity_tx_signature,
         documents: [{kind, sha256, created_at, file_name, canonical_json, record_sha256,
         tx_signature}, ...]}`` (서류는 올린 순). 예전 서류는 뒤의 네 값이 ``None``.
         없는 요트면 ``None``.
     """
     with closing(connect(data_dir / "app.db")) as connection:
         yacht = connection.execute(
-            "SELECT id, name, vessel_number, owner_name, created_at, mint_address, capacity "
+            "SELECT id, name, vessel_number, owner_name, created_at, mint_address, capacity, capacity_tx_signature "
             "FROM yachts WHERE id = ?",
             (yacht_id,),
         ).fetchone()

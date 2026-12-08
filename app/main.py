@@ -11,8 +11,8 @@
 
   8. POST /yachts/{id}/departures, /departures/{id}/arrival, /departures/{id}/chain  출항·입항 기록, 체인 다시 보내기
 
-블록체인 코드는 전부 chain/ 폴더에 있고, 이 파일은 chain 의 함수 세 개
-(create_yacht_token, record_hash, service_wallet_address)만 부릅니다. 그래서 나중에 chain/ 내부를
+블록체인 코드는 전부 chain/ 폴더에 있고, 이 파일은 chain 의 함수 네 개
+(create_yacht_token, record_capacity, record_hash, service_wallet_address)만 부릅니다. 그래서 나중에 chain/ 내부를
 Rust 등으로 바꿔도 이 파일은 고칠 필요가 없습니다.
 
 app/ 의 역할 분담:
@@ -39,8 +39,8 @@ from pydantic import BaseModel, Field, field_validator
 import segno
 
 from app import auth, storage
-# app/ 이 아는 chain 함수는 이 세 개뿐 (chain/__init__.py)
-from chain import create_yacht_token, record_hash, service_wallet_address
+# app/ 이 아는 chain 함수는 이 네 개뿐 (chain/__init__.py)
+from chain import create_yacht_token, record_capacity, record_hash, service_wallet_address
 
 # 로그인 없이 볼 수 있는 경로(GET 만): 공개 조회·확인 페이지, 그 페이지가 읽는 원본과 목록, QR, 정적 파일.
 # 쓰기와 업체·관리자 화면은 계속 Basic Auth 로 잠급니다.
@@ -319,14 +319,16 @@ def create_app(
             ② ``yachts`` 테이블에 저장
             ③ ``chain.create_yacht_token(yacht_id)`` 로 Solana devnet 에 토큰 1개 발행
             ④ 발행에 성공하면 받은 mint 주소를 DB 에 저장
+            ⑤ 정원을 체인에 올리고 거래 번호를 DB 에 저장
 
-        토큰 발행이 실패해도 요트 등록 자체는 성공(201)으로 처리합니다.
+        토큰 발행이나 정원 전송이 실패해도 요트 등록 자체는 성공(201)으로 처리합니다.
 
         Args:
             payload: 요트 이름, 선박번호, 소유주 이름, 정원.
 
         Returns:
-            요트 정보 ``{id, name, vessel_number, owner_name, created_at, mint_address, capacity}``.
+            요트 정보 ``{id, name, vessel_number, owner_name, created_at, mint_address, capacity,
+            capacity_tx_signature}``.
             ``mint_address`` 는 지갑이 없거나 발행에 실패하면 ``None`` 입니다.
 
         Raises:
@@ -354,14 +356,29 @@ def create_app(
             "created_at": created_at,
             "mint_address": mint_address,
             "capacity": payload.capacity,
+            "capacity_tx_signature": send_capacity(yacht_id, payload.capacity),
         }
+
+    def send_capacity(yacht_id: str, capacity: int) -> str | None:
+        """⑤ 저장한 정원을 체인에 올리고, 지금 정원의 거래 번호를 돌려줍니다. 못 올렸으면 ``None``."""
+        signature = record_capacity(yacht_id, capacity)
+        if signature:
+            storage.set_capacity_tx_signature(data_dir, yacht_id, capacity, signature)
+        return storage.find_yacht_history(data_dir, yacht_id)["capacity_tx_signature"]
 
     @app.patch("/yachts/{yacht_id}")
     def update_yacht(yacht_id: str, payload: YachtUpdate) -> dict:
-        """``PATCH /yachts/{yacht_id}`` : 정원을 바꿉니다. 이미 남긴 출항 기록에는 당시 정원이 그대로 남습니다."""
+        """``PATCH /yachts/{yacht_id}`` : 정원을 바꾸고 체인에 올립니다. 이미 남긴 출항 기록에는 당시 정원이 그대로 남습니다.
+
+        체인이 실패해도 정원은 저장합니다. 같은 정원을 다시 저장하면 다시 올립니다.
+        """
         if not storage.set_capacity(data_dir, yacht_id, payload.capacity):
             raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
-        return {"id": yacht_id, "capacity": payload.capacity}
+        return {
+            "id": yacht_id,
+            "capacity": payload.capacity,
+            "capacity_tx_signature": send_capacity(yacht_id, payload.capacity),
+        }
 
     @app.post("/yachts/{yacht_id}/documents", status_code=201)
     def upload_document(

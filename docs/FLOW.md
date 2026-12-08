@@ -28,7 +28,7 @@
                                     - Memo 프로그램     (서류·출항·입항 지문)
 ```
 
-규칙: `app/` 은 `chain/` 의 **함수 3개만** 압니다(`create_yacht_token`, `record_hash`, `service_wallet_address`). 블록체인 세부사항은 전부 `chain/` 안에 있어요.
+규칙: `app/` 은 `chain/` 의 **함수 4개만** 압니다(`create_yacht_token`, `record_capacity`, `record_hash`, `service_wallet_address`). 블록체인 세부사항은 전부 `chain/` 안에 있어요.
 
 ## 1. 요트 등록 → 토큰 발행
 
@@ -57,9 +57,13 @@ register_yacht()                         app/main.py
    │             │     └────────────────────────────────────────┘
    │             └─ send_transaction()   → (mint 주소, 서명)
    ├─ ④ 성공 시 storage.set_mint_address()  app/storage.py
+   ├─ ⑤ record_capacity(yacht_id, 정원)  memo "ahoy:v1:capacity:<yacht_id>:<정원>"
+   │       └─ 성공 시 storage.set_capacity_tx_signature()
    ▼
-응답 {id, ..., mint_address}   (실패하면 mint_address = null, 등록은 성공)
+응답 {id, ..., mint_address, capacity, capacity_tx_signature}   (실패한 값은 null, 등록은 성공)
 ```
+
+정원을 바꾸는 `PATCH /yachts/{id}` 도 DB 저장 뒤 ⑤ 를 똑같이 합니다.
 
 ## 2. 서류 업로드 → 해시 → Memo 기록
 
@@ -140,7 +144,7 @@ GET /yachts/{yacht_id} → yacht_history()   app/main.py
 | `app/admin.html` | 마리나 관리자 사이트 (요트 목록 → 요트별 토큰·서류·출항 기록), 관리자 계정만 | `admin.js` |
 | `app/check.html` | 공개 조회 (로그인 없음, 선박번호·확인 링크로 찾기) | `check.js` |
 | `app/verify.html` | 공개 확인 페이지 (로그인 없음, 브라우저가 해시 계산·체인 조회) | `verify.js`, `domain/verdict.js` |
-| `chain/__init__.py` | app ↔ chain 입구 | `create_yacht_token`, `record_hash`, `service_wallet_address`, `read_recorded_hash` |
+| `chain/__init__.py` | app ↔ chain 입구 | `create_yacht_token`, `record_capacity`, `record_hash`, `service_wallet_address`, `read_recorded_hash` |
 | `chain/solana_token.py` | 요트 토큰 발행 | `mint_yacht_token`, `build_yacht_token_transaction` |
 | `chain/solana_memo.py` | 지갑, RPC, Memo | `load_keypair`, `SolanaRpc`, `send_memo`, `read_memo` |
 | `chain/keygen.py` | 지갑 파일 만들기 (1번만) | `main` |

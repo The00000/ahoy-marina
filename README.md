@@ -54,7 +54,7 @@ curl -X POST http://localhost:8000/yachts \
   -d '{"name":"Sea Star","vessel_number":"BC-204","owner_name":"Example Owner","capacity":10}'
 ```
 
-`capacity` is the maximum number of people on board, crew included (1-200). A vessel number that is already registered returns 409.
+`capacity` is the maximum number of people on board, crew included (1-200). It is also written on chain as a readable memo, `ahoy:v1:capacity:<yacht_id>:10`. A vessel number that is already registered returns 409.
 
 Upload a document (the kind must be `등록증`, `정비`, or `보험`; maximum size 10 MiB):
 
@@ -73,7 +73,7 @@ Other writes:
 
 | Request | Who | What |
 |---|---|---|
-| `PATCH /yachts/{id}` with `{"capacity":10}` | admin | set or change the capacity |
+| `PATCH /yachts/{id}` with `{"capacity":10}` | admin | set or change the capacity and write it on chain; saving the same number sends it again |
 | `POST /yachts/{id}/departures` | admin, operator | save a departure check; rejected if over capacity, without a capacity, or already at sea |
 | `POST /departures/{id}/arrival` | admin, operator | record the arrival, once per departure |
 | `POST /departures/{id}/chain` | admin, operator | resend a departure or arrival hash that did not reach Solana |
@@ -82,7 +82,7 @@ Table columns, record formats and verification rules (in Korean): [docs/DATABASE
 
 ## Upgrading an existing server
 
-Back up `/home/to/ahoy-data/app.db` first. New columns are added at startup and existing rows keep their values. Yachts registered before capacities existed cannot depart until an admin enters the capacity on the yacht page in `/admin`.
+Back up `/home/to/ahoy-data/app.db` first. New columns are added at startup and existing rows keep their values. Yachts registered before capacities existed cannot depart until an admin enters the capacity on the yacht page in `/admin`. Capacities saved before they were written on chain go on chain when an admin presses save there.
 
 ## Tests
 

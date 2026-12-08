@@ -147,7 +147,8 @@ async function render(next) {
 
 const fromUrl = () => ({ screen: location.hash === RECORDS_HASH ? "records" : "yachts" });
 
-menuLinks.forEach((link) => link.addEventListener("click", (event) => {
+// 푸터의 요트 대여업체도 주소가 같아서, 그냥 두면 새로고침으로 처리돼 보던 화면에 남아요.
+document.querySelectorAll('.gnb a, .site-switch a[href="/"]').forEach((link) => link.addEventListener("click", (event) => {
   if (event.metaKey || event.ctrlKey || event.shiftKey) return;
   event.preventDefault();
   go({ screen: link.hash === RECORDS_HASH ? "records" : "yachts" });

@@ -374,6 +374,31 @@ class YachtApiTests(unittest.TestCase):
         self.assertEqual(saved["capacity"], 8)
         self.assertEqual(saved["canonical_json"], dep.json()["canonical_json"])
 
+    def test_capacity_goes_on_chain_when_registered_and_changed(self):
+        """요트를 등록하거나 정원을 바꾸면 그 정원을 체인에 올리고 거래 번호를 저장합니다."""
+        with patch("app.main.record_capacity", return_value="SigCap10") as record:
+            yacht = self.register_yacht().json()
+        yacht_id = yacht["id"]
+        record.assert_called_once_with(yacht_id, 10)
+        self.assertEqual(yacht["capacity_tx_signature"], "SigCap10")
+        with patch("app.main.record_capacity", return_value="SigCap12") as record:
+            changed = self.client.patch(f"/yachts/{yacht_id}", json={"capacity": 12}).json()
+        record.assert_called_once_with(yacht_id, 12)
+        self.assertEqual(changed, {"id": yacht_id, "capacity": 12, "capacity_tx_signature": "SigCap12"})
+        self.assertEqual(self.client.get(f"/yachts/{yacht_id}").json()["capacity_tx_signature"], "SigCap12")
+
+    def test_capacity_chain_failure_does_not_block_and_saving_again_retries(self):
+        """체인이 실패해도 정원 저장과 출항은 됩니다. 옛 거래는 새 정원에 남지 않고, 같은 정원을 다시 저장하면 다시 보냅니다."""
+        with patch("app.main.record_capacity", return_value="SigCap10"):
+            yacht_id = self.register_yacht().json()["id"]
+        save = lambda: self.client.patch(f"/yachts/{yacht_id}", json={"capacity": 12}).json()["capacity_tx_signature"]
+        with patch("app.main.record_capacity", return_value=None):
+            self.assertIsNone(save())
+        self.assertEqual(self.depart(yacht_id, 12).status_code, 201)
+        with patch("app.main.record_capacity", side_effect=["SigCap12", None]):
+            self.assertEqual(save(), "SigCap12")
+            self.assertEqual(save(), "SigCap12")  # 같은 정원이면 재전송이 실패해도 있던 거래를 지키기
+
     def test_capacity_input_is_validated(self):
         """정원은 필수이고 1~200, 없는 요트는 404 입니다."""
         for capacity in (None, 0, 201, "많이"):

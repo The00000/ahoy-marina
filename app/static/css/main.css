@@ -534,6 +534,8 @@ input::file-selector-button {
 .lookup { margin-bottom: var(--space-md); }
 .capacity-form { max-width: 28rem; margin-bottom: var(--space-lg); }
 .capacity-form .row { margin-bottom: var(--space-2xs); }
+.capacity-note { font-size: var(--text-sm); }
+.capacity-note a { display: inline-flex; align-items: center; min-height: 44px; text-decoration-color: var(--color-accent); }
 .capacity-form.is-needed input { border-color: var(--color-warning); }
 .form-narrow { max-width: 28rem; }
 .form-narrow > .muted { font-size: var(--text-sm); }
