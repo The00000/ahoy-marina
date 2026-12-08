@@ -19,6 +19,7 @@
       <ul>
         <li><a href="#/" data-route="list">요트 목록</a></li>
         <li><a href="#/new" data-route="new">요트 등록</a></li>
+        <li><a href="#/chain" data-route="chain">위변조 확인</a></li>
       </ul>
     </nav>
   </header>
@@ -63,7 +64,7 @@
         <p class="muted">이미 남긴 출항 기록에는 그때의 정원이 그대로 남아요.</p>
       </form>
       <div id="detail-token" class="chain-note"></div>
-      <a id="chain-link" class="btn chain-link" href="#/">체인 기록과 원본 보기</a>
+      <a id="chain-link" class="btn chain-link" href="#/">위변조 확인하기</a>
       <section class="share passenger-qr">
         <img id="passenger-qr" class="share-qr" alt="승객용 QR 코드" width="180" height="180">
         <div class="share-text">
@@ -90,9 +91,14 @@
       </div>
     </section>
 
+    <section id="pick-view" hidden>
+      <div class="screen-title"><h1>위변조 확인</h1><p>우리 DB의 기록이 Solana에 남은 값과 같은지 봐요. 확인할 요트를 고르세요.</p></div>
+      <ul id="chain-yachts" class="history-list"></ul>
+    </section>
+
     <section id="chain-view" hidden>
-      <a id="chain-back" class="btn btn-ghost back-btn" href="#/">요트로 돌아가기</a>
-      <div class="screen-title"><h1>체인 기록</h1><p id="chain-for"></p></div>
+      <a class="btn btn-ghost back-btn" href="#/chain">다른 요트 고르기</a>
+      <div class="screen-title"><h1 id="chain-name"></h1><p id="chain-number"></p></div>
       <p class="muted chain-guide">줄을 펼치면 DB에 저장된 원본과 Solana에 남은 값을 나란히 비교해요.</p>
       <div id="chain-log" class="chain-log"></div>
     </section>

@@ -85,7 +85,7 @@ class YachtApiTests(unittest.TestCase):
         self.assertEqual([(c["capacity"], c["changed_at"]) for c in changes], [(10, response.json()["created_at"])])
         self.assertEqual(history.json(), {
             **response.json(), "documents": [], "capacity_changes": changes, "passenger_counts": [],
-            "boarding_token": history.json()["boarding_token"],
+            "boarding_token": history.json()["boarding_token"], "service_wallet": None,
         })
 
     def test_registration_stores_yacht_token_mint(self):
@@ -594,6 +594,78 @@ class YachtApiTests(unittest.TestCase):
         self.assertEqual(self.client.get(f"/board/{token}").status_code, 200)
         self.assertEqual(self.client.get(f"/board/{token}/qr.svg").headers["content-type"], "image/svg+xml")
         self.assertEqual(self.client.get(f"/public/boarding/{'0' * 32}").status_code, 404)
+
+    def demo_client(self):
+        """같은 데이터로 위변조 시연을 켠 앱."""
+        context = TestClient(create_app(self.data_dir, self.auth_file, self.operator_file, demo=True))
+        client = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+        client.auth = ("test", "random:test-password")
+        return client
+
+    def test_tamper_demo_is_off_by_default_and_admin_only(self):
+        yacht_id = self.register_yacht().json()["id"]
+        url = f"/demo/records/{self.depart(yacht_id).json()['id']}"
+        demo = self.demo_client()
+        for method, path in (("PUT", url), ("DELETE", url), ("POST", f"{url}/restore")):
+            self.assertEqual(self.client.request(method, path, json={"number": 3}).status_code, 404)
+            self.assertEqual(demo.request(method, path, json={"number": 3}, auth=("crew", "crew-password")).status_code, 403)
+            self.assertEqual(demo.request(method, path, json={"number": 3}, auth=("x", "y")).status_code, 401)
+        self.assertNotIn("demo", self.client.get(f"/yachts/{yacht_id}").json())
+        self.assertNotIn("service_wallet", self.client.get(f"/yachts/{yacht_id}", auth=("crew", "crew-password")).json())
+
+    def test_tamper_demo_changes_the_real_db_and_restores_it(self):
+        """바꾸면 공개 원본의 지문이 체인 값과 달라지고, 시연 중에 입항해도 그 입항을 남긴 채 되돌아갑니다."""
+        with patch("app.main.create_yacht_token", return_value=("Mint", "SigMint")):
+            yacht = self.register_yacht().json()
+        dep = self.client.post(f"/yachts/{yacht['id']}/departures", json={"passenger_count": 5, "crew_count": 2, "checks": CHECKS}).json()
+        demo, url = self.demo_client(), f"/demo/records/{dep['id']}"
+        self.assertEqual(demo.put(url, json={"number": 3}).status_code, 409)  # 체인에 없는 기록
+        with patch("app.main.record_hash", return_value="SigDep"):
+            dep = self.client.post(f"/departures/{dep['id']}/chain").json()
+        for number in (5, 1):  # 지금과 같은 값, 선원보다 적은 값
+            self.assertEqual(demo.put(url, json={"number": number}).status_code, 409)
+        self.assertEqual(demo.put(url, json={"number": 3}).status_code, 200)
+        self.assertEqual(demo.delete(url).status_code, 409)  # 원래 값을 덮어쓰지 않게, 되돌린 뒤에만
+        changed = self.client.get(f"/public/departures/{dep['id']}").json()["canonical_json"]
+        self.assertEqual(changed, dep["canonical_json"].replace('"passenger_count":5', '"passenger_count":3'))
+        self.assertEqual(demo.get(f"/yachts/{yacht['id']}").json()["demo"], [{"record_id": dep["id"], "deleted": False, "created_at": None}])
+        arrival = json.loads(self.arrive(dep["id"]).json()["arrival_json"])
+        self.assertEqual(arrival["departure_sha256"], dep["sha256"])
+        self.assertEqual(demo.post(f"{url}/restore").status_code, 200)
+        restored = storage.find_departure(self.data_dir, dep["id"])
+        self.assertEqual((restored["canonical_json"], restored["passenger_count"]), (dep["canonical_json"], 5))
+        self.assertTrue(restored["arrived_at"])
+        self.assertEqual(demo.post(f"{url}/restore").status_code, 409)
+
+        url = f"/demo/records/{yacht['id']}"
+        self.assertEqual(demo.delete(url).status_code, 409)  # 요트는 지우지 않음
+        self.assertEqual(demo.put(url, json={"number": 12}).status_code, 200)
+        history = demo.get(f"/yachts/{yacht['id']}").json()
+        self.assertEqual((json.loads(history["registration_json"])["capacity"], history["capacity"]), (12, 10))
+        demo.post(f"{url}/restore")
+        self.assertEqual(demo.get(f"/yachts/{yacht['id']}").json()["registration_json"], yacht["registration_json"])
+
+    def test_tamper_demo_deletes_and_restores_everything(self):
+        yacht_id = self.register_yacht().json()["id"]
+        dep = self.depart(yacht_id).json()
+        phone, board = self.passenger(yacht_id)
+        phone.get(board)
+        phone.post(board, json={"people": 3})
+        public = f"/public/departures/{dep['id']}"
+        before = self.client.get(public).json(), storage.find_departure(self.data_dir, dep["id"])
+        demo, url = self.demo_client(), f"/demo/records/{dep['id']}"
+        self.assertEqual(demo.delete(url).status_code, 200)
+        self.assertEqual(self.client.get(public).status_code, 404)
+        self.assertEqual(demo.get(f"/yachts/{yacht_id}").json()["passenger_counts"], [])
+        # 지운 사이 다시 출항하면 운항 중인 기록이 둘이 되므로, 입항한 뒤에만 되돌립니다.
+        second = self.depart(yacht_id).json()
+        phone.post(board, json={"people": 1})
+        self.assertEqual(demo.post(f"{url}/restore").status_code, 409)
+        self.arrive(second["id"])
+        self.assertEqual(demo.post(f"{url}/restore").status_code, 200)
+        self.assertEqual((self.client.get(public).json(), storage.find_departure(self.data_dir, dep["id"])), before)
+        self.assertEqual(demo.get(f"/yachts/{yacht_id}").json()["demo"], [])
 
     def test_crew_cannot_exceed_people_on_board(self):
         yacht_id = self.register_yacht().json()["id"]

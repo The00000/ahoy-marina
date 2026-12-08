@@ -6,6 +6,8 @@ services:
     environment:
       # QR 에 넣을 외부 HTTPS 주소 (Tailscale Funnel)
       AHOY_PUBLIC_URL: https://alpha.chimera-theropod.ts.net:10000
+      # 관리자 위변조 확인 화면의 위변조 시연(DB 값 바꾸기, 지우기). 발표가 끝나면 이 줄을 지우세요.
+      AHOY_DEMO: "1"
     ports:
       - "127.0.0.1:8000:8000"
     volumes:

@@ -1,6 +1,6 @@
 /**
  * 요트 대여업체 사이트(``/``). 메뉴는 두 개입니다.
- *   출항 점검  ① 요트 선택 → ② 안전 점검 → ③ 기록 확인 (단계 표시는 이 흐름에서만)
+ *   출항 점검  요트 선택 → 안전 점검 → 기록 확인
  *   출항 기록  전체 기록 목록 → 기록 1건
  *
  * 화면 상태를 ``history.state`` 에 담아 뒤로 가기·새로고침이 보던 화면을 그대로 되살립니다.
@@ -13,14 +13,12 @@ import { renderYachtList } from "./views/yachtList.js";
 import { el } from "./views/dom.js";
 
 const RECORDS_HASH = "#/records";
-const STEPS = ["yachts", "checklist", "record"];
 
 // screen: yachts | checklist | record | records, browsing: 출항 기록 메뉴에서 연 기록인지
 let view = { screen: "yachts" };
 
 const statusEl = document.getElementById("status");
 const contentEl = document.getElementById("step-content");
-const stepperEl = document.getElementById("stepper");
 const menuLinks = document.querySelectorAll(".gnb a");
 
 function setStatus(message, kind = "") {
@@ -40,13 +38,6 @@ async function show(next) {
   menuLinks.forEach((link) => {
     if ((link.hash === RECORDS_HASH) === inRecords) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
-  });
-  stepperEl.hidden = inRecords;
-  [...stepperEl.querySelectorAll("li")].forEach((li, index) => {
-    const current = STEPS.indexOf(next.screen);
-    li.className = index === current ? "active" : index < current ? "done" : "";
-    if (index === current) li.setAttribute("aria-current", "step");
-    else li.removeAttribute("aria-current");
   });
 
   try {

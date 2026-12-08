@@ -1,5 +1,5 @@
 /* Hallmark · shape: app screen · genre: editorial · theme: Studio (by request) · redesign: full
- * nav: proof masthead with the three workflow steps (field), ink band (admin) · signature: the departure proof sheet, crop-marked, its SHA-256 set as a serial
+ * nav: proof masthead (field), ink band (admin) · signature: the departure proof sheet, crop-marked, its SHA-256 set as a serial
  * states: field loading, empty, error, results and verification; admin loading, empty, error and results
  * axes: light/roman-serif/warm · posture: restrained · contrast: pass · v2.0.0 */
 /* Hallmark · pre-emit critique: P4 H4 E4 S5 R4 V4 · weakest: H, the list screen has no single action, so orange stays off it and marks saving and verification */
@@ -83,28 +83,6 @@ code, .mono { font-family: var(--font-mono); font-size: 0.9em; overflow-wrap: an
 .band .gnb a { color: var(--color-band-muted); }
 .band .gnb a[aria-current] { color: var(--color-band-ink); }
 @media (hover: hover) { .gnb a:hover { color: var(--color-ink); } .band .gnb a:hover { color: var(--color-band-ink); } }
-
-.workflow { margin-bottom: var(--space-lg); }
-.stepper {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-xs);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.stepper li {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-xs);
-  padding-top: var(--space-xs);
-  border-top: 2px solid var(--color-rule);
-  color: var(--color-muted);
-  font-size: var(--text-sm);
-}
-.stepper .num { font-family: var(--font-display); font-size: var(--text-md); font-variant-numeric: tabular-nums; }
-.stepper .done { border-top-color: var(--color-ink-2); color: var(--color-ink-2); }
-.stepper .active { border-top-color: var(--color-ink); color: var(--color-ink); font-weight: 500; }
 
 /* ── 본문 ─────────────────────────────── */
 .page { flex: 1; min-width: 0; padding-block: var(--space-lg) var(--space-2xl); }
@@ -536,7 +514,7 @@ input::file-selector-button {
 }
 :is(input:is([type="text"], [type="number"]), select):focus-visible { outline-offset: 0; border-color: var(--color-ink); }
 
-/* 관리자 체인 기록: 줄을 펼치면 원본과 체인 값을 맞대어 봐요 */
+/* 관리자 위변조 확인: 줄을 펼치면 원본과 체인 값을 맞대어 봐요 */
 .chain-link { margin-bottom: var(--space-xl); }
 .passenger-qr { margin-bottom: var(--space-xl); }
 .passenger-qr .share-qr { width: 180px; height: 180px; }
@@ -552,6 +530,15 @@ input::file-selector-button {
 .chain-entry-body { display: grid; gap: var(--space-md); justify-items: start; padding-bottom: var(--space-lg); }
 .chain-entry-body > :is(.verdict, .compare) { width: 100%; margin: 0; }
 .chain-entry-body pre { margin: 0; font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 체인에는 있는데 DB 에 없는 기록, 그리고 위변조 시연 */
+.missing:not(:empty) { display: grid; gap: var(--space-md); padding-block: var(--space-md); border-bottom: var(--rule-hair) solid var(--color-ink); }
+.missing-list { display: grid; gap: var(--space-lg); margin: 0; padding: 0; list-style: none; }
+.missing-list li { display: grid; gap: var(--space-xs); justify-items: start; }
+.missing-list strong { font-weight: 500; }
+:is(.chain-entry-body, .missing) > .verification-demo { width: 100%; margin: 0; justify-items: start; }
+:is(.chain-entry-body, .missing) > .verification-demo h3 { margin: 0; }
+.demo-actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
 
 /* 관리자 요트 상세 */
 .chain-note { display: grid; gap: var(--space-2xs); margin-bottom: var(--space-xl); padding-block: var(--space-sm); border-block: var(--rule-hair) solid var(--color-rule); font-size: var(--text-sm); color: var(--color-ink-2); }

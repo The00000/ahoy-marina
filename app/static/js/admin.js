@@ -4,7 +4,8 @@
  *   #/new                      요트 등록
  *   #/yachts/{id}              요트 상세 (토큰·서류 목록·출항 기록)
  *   #/yachts/{id}/documents    서류 올리기
- *   #/yachts/{id}/chain        체인 기록 (등록·정원·서류·출항·승객 인원의 원본과 체인 값 비교)
+ *   #/chain                    위변조 확인할 요트 고르기
+ *   #/yachts/{id}/chain        위변조 확인 (등록·정원·서류·출항·승객 인원의 원본과 체인 값 비교)
  */
 
 import { getYachtHistory, listYachts, registerYacht, setCapacity, uploadDocument } from "./api/client.js";
@@ -14,7 +15,7 @@ import { renderChainLog } from "./views/chainLog.js";
 import { el, formatDateTime, recordBadge } from "./views/dom.js";
 
 const statusEl = document.getElementById("status");
-const views = ["list-view", "new-view", "detail-view", "upload-view", "chain-view"].map((id) => document.getElementById(id));
+const views = ["list-view", "new-view", "detail-view", "upload-view", "pick-view", "chain-view"].map((id) => document.getElementById(id));
 const tableEl = document.getElementById("yacht-table");
 const yachtForm = document.getElementById("yacht-form");
 const capacityForm = document.getElementById("capacity-form");
@@ -70,6 +71,17 @@ async function renderList() {
   wrap.setAttribute("role", "region");
   wrap.setAttribute("aria-label", "등록된 요트");
   tableEl.replaceChildren(wrap);
+}
+
+async function renderPick() {
+  const yachts = await listYachts();
+  document.getElementById("chain-yachts").replaceChildren(...(yachts.length
+    ? yachts.map((yacht) => {
+      const link = el("a", "", [el("strong", "", yacht.name), el("span", "", yacht.vessel_number)]);
+      link.href = `#/yachts/${encodeURIComponent(yacht.id)}/chain`;
+      return el("li", "", [link]);
+    })
+    : [el("li", "muted", "아직 등록된 요트가 없어요.")]));
 }
 
 /** 승객이 남긴 인원이 업체 기록보다 많은 출항에 붙이는 표시 */
@@ -156,15 +168,15 @@ function parseHash() {
   const [, yachtId, page = ""] = location.hash.match(/^#\/yachts\/([^/]+)(?:\/(documents|chain))?$/) || [];
   const view = { documents: "upload-view", chain: "chain-view" }[page] || "detail-view";
   if (yachtId) return { view, yachtId: decodeURIComponent(yachtId) };
-  return { view: location.hash === "#/new" ? "new-view" : "list-view" };
+  return { view: { "#/new": "new-view", "#/chain": "pick-view" }[location.hash] || "list-view" };
 }
 
 async function route() {
   const { view, yachtId } = parseHash();
   views.forEach((section) => { section.hidden = section.id !== view; });
+  const menu = { "new-view": "new", "pick-view": "chain", "chain-view": "chain" }[view] || "list";
   document.querySelectorAll(".gnb [data-route]").forEach((link) => {
-    const current = (link.dataset.route === "new") === (view === "new-view");
-    if (current) link.setAttribute("aria-current", "page");
+    if (link.dataset.route === menu) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
   if (view === "list-view") await renderList();
@@ -175,10 +187,11 @@ async function route() {
     document.getElementById("upload-for").textContent = `${yacht.name} (${yacht.vessel_number})`;
     document.getElementById("upload-back").href = detail;
   }
+  if (view === "pick-view") await renderPick();
   if (view === "chain-view") {
     const yacht = await getYachtHistory(yachtId);
-    document.getElementById("chain-for").textContent = `${yacht.name} (${yacht.vessel_number})`;
-    document.getElementById("chain-back").href = `#/yachts/${encodeURIComponent(yachtId)}`;
+    document.getElementById("chain-name").textContent = `${yacht.name} 위변조 확인`;
+    document.getElementById("chain-number").textContent = yacht.vessel_number;
     renderChainLog(document.getElementById("chain-log"), yacht);
   }
   window.scrollTo({ top: 0 });

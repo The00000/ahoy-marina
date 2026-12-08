@@ -74,6 +74,7 @@ def initialize_storage(data_dir: Path) -> None:
         - ``departures`` 테이블: 출항 1건 = 1행. 입항하면 같은 행의 ``arrival_*`` 를 채움
         - ``capacity_changes`` 테이블: 정원 저장 1번 = 1행. 덮어쓰지 않는 변경 이력
         - ``passenger_counts`` 테이블: 승객이 남긴 일행 인원 1번 = 1행. 고치지 않고, 취소는 음수 행을 더함
+        - ``demo_backups`` 테이블: 위변조 시연으로 바꾸거나 지운 기록의 원래 행. 되돌리면 사라짐
 
     예전 DB 에 없는 컬럼은 빈 값으로 추가합니다. 기존 행의 값은 바꾸지 않습니다.
 
@@ -140,6 +141,12 @@ def initialize_storage(data_dir: Path) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_passenger_counts_departure
                 ON passenger_counts(departure_id, party);
+            CREATE TABLE IF NOT EXISTS demo_backups (
+                record_id TEXT PRIMARY KEY,
+                yacht_id TEXT NOT NULL,
+                deleted INTEGER NOT NULL,
+                rows_json TEXT NOT NULL
+            );
             """
         )
         for table, added in ADDED_COLUMNS.items():
@@ -304,7 +311,7 @@ def find_yacht_history(data_dir: Path, yacht_id: str) -> dict | None:
         ``{id, name, vessel_number, owner_name, created_at, mint_address, capacity, capacity_tx_signature,
         registration_json, registration_tx_signature, boarding_token, documents: [{kind, sha256, created_at, file_name, canonical_json, record_sha256,
         tx_signature}, ...], capacity_changes: [{capacity, changed_at, tx_signature}, ...],
-        passenger_counts: [{people, canonical_json, created_at, tx_signature}, ...]}`` (모두 저장한 순).
+        passenger_counts: [{people, canonical_json, sha256, created_at, tx_signature}, ...]}`` (모두 저장한 순).
         예전 서류는 뒤의 네 값이, 예전 요트는 ``registration_*`` 이 ``None``.
         없는 요트면 ``None``.
     """
@@ -325,7 +332,7 @@ def find_yacht_history(data_dir: Path, yacht_id: str) -> dict | None:
             "SELECT capacity, changed_at, tx_signature FROM capacity_changes WHERE yacht_id = ? ORDER BY id", (yacht_id,)
         ).fetchall()
         counts = connection.execute(
-            "SELECT p.people, p.canonical_json, p.created_at, p.tx_signature "
+            "SELECT p.people, p.canonical_json, p.sha256, p.created_at, p.tx_signature "
             "FROM passenger_counts p JOIN departures d ON d.id = p.departure_id WHERE d.yacht_id = ? ORDER BY p.id",
             (yacht_id,),
         ).fetchall()
@@ -577,3 +584,99 @@ def find_departure(data_dir: Path, departure_id: str) -> dict | None:
     with closing(connect(data_dir / "app.db")) as connection:
         row = connection.execute(f"{SELECT_DEPARTURES} WHERE id = ?", (departure_id,)).fetchone()
     return _departure_row_to_dict(row) if row else None
+
+
+def _with_number(original: str, key: str, number: int) -> str:
+    """원본 JSON 의 숫자 하나만 바꾼 문자열. 나머지는 글자 하나까지 그대로입니다."""
+    return json.dumps({**json.loads(original), key: number}, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def demo_tamper(data_dir: Path, record_id: str, number: int | None) -> str | None:
+    """위변조 시연: DB 를 직접 만진 것처럼, 체인은 그대로 두고 DB 의 기록만 바꾸거나 지웁니다.
+
+    Args:
+        record_id: 출항 ID(승선 인원을 바꾸거나 지움) 또는 요트 ID(등록 원본의 정원을 바꿈).
+        number: 새 숫자. ``None`` 이면 출항 기록을 입항, 승객 인원과 함께 지웁니다.
+
+    Returns:
+        성공하면 ``None``, 못 하면 화면에 보여 줄 이유. 원래 행은 ``demo_backups`` 에 남깁니다.
+    """
+    with closing(connect(data_dir / "app.db")) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute("SELECT 1 FROM demo_backups WHERE record_id = ?", (record_id,)).fetchone():
+            return "이미 바꿔 둔 기록이에요. 먼저 되돌려 주세요."
+        departure = connection.execute(
+            "SELECT * FROM departures WHERE id = ? AND tx_signature IS NOT NULL", (record_id,)
+        ).fetchone()
+        yacht = connection.execute(
+            "SELECT id, registration_json FROM yachts WHERE id = ? AND registration_tx_signature IS NOT NULL", (record_id,)
+        ).fetchone()
+        if departure and number is None:
+            counts = connection.execute("SELECT * FROM passenger_counts WHERE departure_id = ? ORDER BY id", (record_id,))
+            backup = {"departure": dict(departure), "counts": [dict(count) for count in counts]}
+            connection.execute("DELETE FROM departures WHERE id = ?", (record_id,))
+        elif departure:
+            if number == departure["passenger_count"] or number < (departure["crew_count"] or 0):
+                return "지금과 다르고 선원 수보다 적지 않은 인원을 넣어 주세요."
+            backup = {"passenger_count": departure["passenger_count"], "canonical_json": departure["canonical_json"]}
+            # sha256 은 두어요. 시연 중에 남긴 입항과 승객 인원이 진짜 출항 기록에 이어져야 합니다.
+            connection.execute(
+                "UPDATE departures SET passenger_count = ?, canonical_json = ? WHERE id = ?",
+                (number, _with_number(departure["canonical_json"], "passenger_count", number), record_id),
+            )
+        elif yacht and number is not None:
+            if number == json.loads(yacht["registration_json"])["capacity"]:
+                return "지금과 다른 정원을 넣어 주세요."
+            backup = {"registration_json": yacht["registration_json"]}
+            connection.execute(
+                "UPDATE yachts SET registration_json = ? WHERE id = ?",
+                (_with_number(yacht["registration_json"], "capacity", number), record_id),
+            )
+        else:
+            return "체인에 올린 출항과 요트 등록만 시연할 수 있어요."
+        connection.execute(
+            "INSERT INTO demo_backups (record_id, yacht_id, deleted, rows_json) VALUES (?, ?, ?, ?)",
+            (record_id, departure["yacht_id"] if departure else record_id, number is None, json.dumps(backup)),
+        )
+    return None
+
+
+def demo_restore(data_dir: Path, record_id: str) -> str | None:
+    """시연으로 바꾸거나 지운 기록을 원래대로 돌립니다. 성공하면 ``None``, 못 하면 이유."""
+    def insert(connection: sqlite3.Connection, table: str, row: dict) -> None:
+        connection.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values()))
+
+    try:
+        with closing(connect(data_dir / "app.db")) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            saved = connection.execute("SELECT * FROM demo_backups WHERE record_id = ?", (record_id,)).fetchone()
+            if saved is None:
+                return "되돌릴 기록이 없어요."
+            backup = json.loads(saved["rows_json"])
+            if saved["deleted"]:
+                insert(connection, "departures", backup["departure"])
+                for count in backup["counts"]:
+                    del count["id"]  # 지운 사이 다른 기록이 같은 번호를 썼을 수 있어 새로 받습니다.
+                    insert(connection, "passenger_counts", count)
+            elif "registration_json" in backup:
+                connection.execute("UPDATE yachts SET registration_json = ? WHERE id = ?", (backup["registration_json"], record_id))
+            else:
+                connection.execute(
+                    "UPDATE departures SET passenger_count = ?, canonical_json = ? WHERE id = ?",
+                    (backup["passenger_count"], backup["canonical_json"], record_id),
+                )
+            connection.execute("DELETE FROM demo_backups WHERE record_id = ?", (record_id,))
+    except sqlite3.IntegrityError:
+        return "이 요트가 다시 출항해 운항 중이에요. 입항을 기록한 뒤 되돌려 주세요."
+    return None
+
+
+def find_demo_backups(data_dir: Path, yacht_id: str) -> list[dict]:
+    """이 요트에서 시연으로 바꿔 둔 기록 ``[{record_id, deleted, created_at}, ...]``. ``created_at`` 은 지운 출항의 시각입니다."""
+    with closing(connect(data_dir / "app.db")) as connection:
+        rows = connection.execute(
+            "SELECT record_id, deleted, json_extract(rows_json, '$.departure.created_at') AS created_at "
+            "FROM demo_backups WHERE yacht_id = ? ORDER BY rowid",
+            (yacht_id,),
+        ).fetchall()
+    return [{**dict(row), "deleted": bool(row["deleted"])} for row in rows]

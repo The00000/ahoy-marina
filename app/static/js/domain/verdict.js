@@ -15,6 +15,22 @@ export function parseMemo(memo) {
   return match && { yachtId: match[1], hash: match[2] };
 }
 
+/**
+ * 체인에는 있는데 DB 에는 없는 이 요트의 기록(지운 기록)을 찾습니다.
+ * 거래 번호와 해시 중 하나라도 DB 에 있으면 지운 것이 아니에요(내용을 바꾼 기록은 줄마다 따로 비교해요).
+ */
+export function missingFromDb(transactions, { id, documents, departures, passenger_counts: counts }) {
+  const known = new Set([
+    ...documents.flatMap((doc) => [doc.tx_signature, doc.record_sha256, doc.sha256]),
+    ...departures.flatMap((dep) => [dep.tx_signature, dep.sha256, dep.arrival_tx_signature, dep.arrival_sha256]),
+    ...counts.flatMap((count) => [count.tx_signature, count.sha256]),
+  ]);
+  return transactions.filter(({ signature, memo }) => {
+    const record = parseMemo(memo);
+    return record?.yachtId === id && !known.has(signature) && !known.has(record.hash);
+  });
+}
+
 /** 밀리초를 ``3시간 12분`` 처럼 큰 단위 두 개로 적습니다. */
 export function formatElapsed(ms) {
   const minutes = Math.max(0, Math.floor(ms / 60000));

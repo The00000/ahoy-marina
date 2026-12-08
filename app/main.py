@@ -11,6 +11,7 @@
 
   8. POST /yachts/{id}/departures, /departures/{id}/arrival, /departures/{id}/chain  출항·입항 기록, 체인 다시 보내기
   9. GET  /board/{token}           승객 페이지 — 요트에 붙인 QR 로 로그인 없이, 일행이 몇 명 탔는지 업체와 따로 남김
+  10. /demo/records/{id}           위변조 시연 — AHOY_DEMO=1 일 때만. 관리자가 DB 값만 바꾸거나 지웠다가 되돌림
 
 블록체인 코드는 전부 chain/ 폴더에 있고, 이 파일은 chain 의 함수 네 개
 (create_yacht_token, record_capacity, record_hash, service_wallet_address)만 부릅니다. 그래서 나중에 chain/ 내부를
@@ -61,7 +62,7 @@ CHECK_ITEMS = {"manifest_checked", "id_verified", "lifejacket_worn", "safety_wea
 
 def admin_only(method: str, path: str) -> bool:
     """관리자 계정만 허용하는 요청인지 돌려줍니다."""
-    return path == "/admin" or method == "PATCH" or (method == "POST" and bool(ADMIN_WRITE_PATH.match(path)))
+    return path == "/admin" or path.startswith("/demo/") or method == "PATCH" or (method == "POST" and bool(ADMIN_WRITE_PATH.match(path)))
 
 
 # 업로드 파일 최대 크기: 10 MiB
@@ -133,6 +134,12 @@ class DepartureCreate(BaseModel):
     checks: dict[str, bool] = Field(min_length=1)
 
 
+class DemoNumber(BaseModel):
+    """위변조 시연(``PUT /demo/records/{id}``)에서 DB 에 몰래 넣을 숫자."""
+
+    number: int = Field(ge=1, le=200)
+
+
 class PassengerCount(BaseModel):
     """승객이 남기는 일행 인원(``POST /public/boarding/{token}``) 요청 스키마. 이름이나 연락처는 받지 않습니다."""
 
@@ -170,6 +177,7 @@ def create_app(
     data_dir: Path = DEFAULT_DATA_DIR,
     auth_file: Path = DEFAULT_AUTH_FILE,
     operator_auth_file: Path = DEFAULT_OPERATOR_AUTH_FILE,
+    demo: bool = os.environ.get("AHOY_DEMO") == "1",
 ) -> FastAPI:
     """FastAPI 앱을 만들어 돌려줍니다 (앱 팩토리).
 
@@ -180,6 +188,7 @@ def create_app(
         data_dir: DB 와 업로드 파일을 둘 폴더.
         auth_file: 관리자 로그인 정보 파일. 서버가 시작할 때(lifespan) 읽습니다.
         operator_auth_file: 대여업체 로그인 정보 파일. 없으면 업체 계정 없음.
+        demo: 위변조 시연을 켤지. 끄면 ``/demo`` 주소 자체가 없습니다.
 
     Returns:
         uvicorn 이 실행할 앱 객체.
@@ -597,6 +606,7 @@ def create_app(
 
         Returns:
             ``storage.find_yacht_history`` 결과. 서류는 올린 순이고, 파일명과 승객용 QR 주소는 관리자에게만 줍니다.
+            관리자에게는 지운 기록을 체인에서 찾을 때 쓰는 ``service_wallet`` 과, 시연을 켰으면 ``demo`` (바꿔 둔 기록)도 줍니다.
 
         Raises:
             HTTPException: 없는 요트인 경우(404).
@@ -608,6 +618,10 @@ def create_app(
             del history["boarding_token"]
             for document in history["documents"]:
                 del document["file_name"]
+            return history
+        history["service_wallet"] = service_wallet_address()
+        if demo:
+            history["demo"] = storage.find_demo_backups(data_dir, yacht_id)
         return history
 
     @app.get("/yachts/{yacht_id}/departures")
@@ -707,6 +721,27 @@ def create_app(
         if departed or arrived:
             storage.set_departure_signatures(data_dir, departure_id, departed, arrived)
         return storage.find_departure(data_dir, departure_id)
+
+    if demo:
+        def demo_result(error: str | None) -> dict:
+            if error:
+                raise HTTPException(status_code=409, detail=error)
+            return {"ok": True}
+
+        @app.put("/demo/records/{record_id}")
+        def demo_change(record_id: str, payload: DemoNumber) -> dict:
+            """``PUT /demo/records/{id}`` : 시연. 체인은 그대로 두고 DB 의 출항 인원이나 등록 정원만 바꿉니다."""
+            return demo_result(storage.demo_tamper(data_dir, record_id, payload.number))
+
+        @app.delete("/demo/records/{record_id}")
+        def demo_delete(record_id: str) -> dict:
+            """``DELETE /demo/records/{id}`` : 시연. 출항 기록을 DB 에서 지웁니다."""
+            return demo_result(storage.demo_tamper(data_dir, record_id, None))
+
+        @app.post("/demo/records/{record_id}/restore")
+        def demo_restore(record_id: str) -> dict:
+            """``POST /demo/records/{id}/restore`` : 시연으로 바꾸거나 지운 기록을 원래대로 돌립니다."""
+            return demo_result(storage.demo_restore(data_dir, record_id))
 
     return app
 

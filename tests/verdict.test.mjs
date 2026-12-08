@@ -1,7 +1,7 @@
 // 공개 확인 판정 규칙. 실행: node --test tests/verdict.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
-import { judge, needsHeadcountCheck } from "../app/static/js/domain/verdict.js";
+import { judge, missingFromDb, needsHeadcountCheck } from "../app/static/js/domain/verdict.js";
 
 const HASH = "a".repeat(64);
 const AT = "2026-12-07T01:00:00+00:00";
@@ -59,4 +59,24 @@ test("승객이 남긴 인원이 업체가 적은 승객 수보다 많을 때만
   assert.equal(needsHeadcountCheck(record, 10), true);
   assert.equal(needsHeadcountCheck({ passenger_count: 10, crew_count: null }, 10), false);
   assert.equal(needsHeadcountCheck({ passenger_count: 10 }, 11), true);
+});
+
+test("체인에는 있는데 DB에 없는 이 요트의 기록만 찾음", () => {
+  const h = (c) => c.repeat(64);
+  const tx = (signature, memo) => ({ signature, memo });
+  const yacht = {
+    id: "y1",
+    documents: [{ tx_signature: null, record_sha256: null, sha256: h("1") }],
+    departures: [{ tx_signature: "S2", sha256: h("2"), arrival_tx_signature: null, arrival_sha256: h("3") }],
+    passenger_counts: [{ tx_signature: null, sha256: h("4") }],
+  };
+  const found = missingFromDb([
+    tx("S1", `ahoy:v1:y1:${h("1")}`), // 거래 번호를 저장하지 않던 예전 서류
+    tx("S2", `ahoy:v1:y1:${h("9")}`), // 내용을 바꾼 기록은 지운 것이 아님
+    tx("S3", `ahoy:v1:y1:${h("3")}`), tx("S4", `ahoy:v1:y1:${h("4")}`),
+    tx("S5", `ahoy:v1:y2:${h("5")}`), // 다른 요트
+    tx("S6", "ahoy:v1:capacity:y1:10"), tx("S7", `ahoy:v1:yacht:y1:capacity:10:${h("7")}`), tx("S8", "hello"),
+    tx("S9", `ahoy:v1:y1:${h("8")}`),
+  ], yacht);
+  assert.deepEqual(found.map((item) => item.signature), ["S9"]);
 });

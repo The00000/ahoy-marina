@@ -123,7 +123,7 @@ GET /yachts/{yacht_id} → yacht_history()   app/main.py
    → storage.find_yacht_history()          app/storage.py
    → {요트 정보, mint_address, capacity, documents:[{kind, sha256, record_sha256, tx_signature, created_at, ...}]}
    → 관리자 사이트(app/admin.html, admin.js 요트 상세)가 토큰 주소를 Explorer 링크로 표시
-   → 관리자 체인 기록(views/chainLog.js)이 DB 원본과 devnet 의 Memo 를 나란히 표시
+   → 관리자 위변조 확인(views/chainLog.js)이 DB 원본과 devnet 의 Memo 를 나란히 표시
 ```
 
 ## 5. 위변조 확인 원리 (출항·입항)
