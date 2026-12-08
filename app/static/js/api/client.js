@@ -12,7 +12,6 @@
  *   - POST /departures/{id}/arrival    → 입항 기록
  *   - POST /departures/{id}/chain      → 공개 기록에 못 남긴 출항·입항 다시 보내기
  *   - GET  /public/departures/{id}     → 공개 확인용 원본 (로그인 없음, verify.js 가 사용)
- *   - GET  /me                         → 로그인한 아이디
  */
 
 async function requestJson(url, options = {}) {
@@ -78,8 +77,4 @@ export async function recordArrival(departureId) {
 
 export async function resendToChain(departureId) {
   return requestJson(`/departures/${encodeURIComponent(departureId)}/chain`, { method: "POST" });
-}
-
-export async function getMe() {
-  return requestJson("/me");
 }

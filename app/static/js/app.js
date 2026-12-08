@@ -6,7 +6,7 @@
  * 화면 상태를 ``history.state`` 에 담아 뒤로 가기·새로고침이 보던 화면을 그대로 되살립니다.
  */
 
-import { createDeparture, getMe, getYachtHistory, listYachts, recordArrival, resendToChain } from "./api/client.js";
+import { createDeparture, getYachtHistory, listYachts, recordArrival, resendToChain } from "./api/client.js";
 import { renderChecklist } from "./views/checklist.js";
 import { renderHistoryView, renderRecordView } from "./views/recordView.js";
 import { renderYachtList } from "./views/yachtList.js";
@@ -156,9 +156,3 @@ document.querySelectorAll('.gnb a, .site-switch a[href="/"]').forEach((link) => 
 window.addEventListener("popstate", (event) => show(event.state?.screen ? event.state : fromUrl()));
 
 show(history.state?.screen ? history.state : fromUrl());
-getMe()
-  .then((me) => {
-    document.getElementById("user-name").textContent = me.username;
-    document.getElementById("user-role").textContent = me.role === "admin" ? "관리자 계정" : "업체 계정";
-  })
-  .catch((error) => setStatus(error.message || String(error), "error"));

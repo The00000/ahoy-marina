@@ -1,5 +1,5 @@
 /**
- * 운항 현황 표시. 업체 요트 목록과 관리자 요트 목록이 같이 씁니다.
+ * 운항 현황 표시. 업체 요트 목록(yachtList.js)이 씁니다.
  */
 
 import { formatElapsed } from "../domain/verdict.js";
