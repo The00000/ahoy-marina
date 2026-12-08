@@ -1,8 +1,8 @@
 """chain 패키지의 입구. app/ 은 여기 있는 함수만 부릅니다.
 
-    app/main.py register_yacht ──▶ create_yacht_token(yacht_id) ──▶ solana_token.mint_yacht_token
-    app/main.py 서류·출항·입항 ──▶ record_hash(yacht_id, hash)  ──▶ solana_memo.send_memo
-    app/main.py 정원 등록·변경 ──▶ record_capacity(yacht_id, n) ──▶ solana_memo.send_memo
+    app/main.py register_yacht ──▶ create_yacht_token(yacht_id, 정원, hash) ──▶ solana_token.mint_yacht_token
+    app/main.py 서류·출항·입항·승객 인원 ──▶ record_hash(yacht_id, hash)  ──▶ solana_memo.send_memo
+    app/main.py 정원 변경 ──▶ record_capacity(yacht_id, n) ──▶ solana_memo.send_memo
     app/main.py 공개 원본 ───────▶ service_wallet_address()      ──▶ solana_memo.load_keypair
     chain/devnet_check.py ──────▶ read_recorded_hash(yacht_id, sig) ─▶ solana_memo.read_memo
 
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 def record_hash(yacht_id: str, hash: str) -> str | None:
-    """서류·출항·입항의 기록 지문을 Solana devnet 에 Memo 로 남깁니다.
+    """서류·출항·입항·승객 인원의 기록 지문을 Solana devnet 에 Memo 로 남깁니다.
 
     실제 전송은 ``solana_memo.send_memo`` 가 합니다. 저장이 체인 때문에 깨지면 안 되므로
     블록체인 오류는 로그만 남기고 삼킵니다.
@@ -93,8 +93,8 @@ def read_recorded_hash(yacht_id: str, signature: str) -> str | None:
     return memo[len(prefix):]
 
 
-def create_yacht_token(yacht_id: str) -> str | None:
-    """요트 1척에 토큰 1개(공급량 1)를 발행하고, 그 토큰의 mint 주소를 돌려줍니다.
+def create_yacht_token(yacht_id: str, capacity: int, hash: str) -> tuple[str, str] | None:
+    """요트 1척에 토큰 1개(공급량 1)를 발행합니다. 같은 거래에 정원과 등록 원본의 지문을 남깁니다.
 
     ``app/main.py`` 의 ``register_yacht`` 가 호출하고, 실제 발행은
     ``solana_token.mint_yacht_token`` 이 합니다. 등록이 체인 때문에 깨지면 안 되므로
@@ -102,9 +102,11 @@ def create_yacht_token(yacht_id: str) -> str | None:
 
     Args:
         yacht_id: 요트 ID.
+        capacity: 등록한 정원.
+        hash: 등록 원본의 SHA-256 (16진수 64자).
 
     Returns:
-        성공하면 mint 주소(이 요트 토큰의 고유 주소), 지갑이 없거나 전송에
+        성공하면 ``(mint 주소, 트랜잭션 서명)``, 지갑이 없거나 전송에
         실패하면 ``None``. 트랜잭션 확정(confirmed)까지는 확인하지 않습니다.
     """
     from chain import solana_memo, solana_token
@@ -113,9 +115,9 @@ def create_yacht_token(yacht_id: str) -> str | None:
         logger.info("create_yacht_token skipped: no wallet configured (yacht_id=%s)", yacht_id)
         return None
     try:
-        mint, signature = solana_token.mint_yacht_token(yacht_id)
+        mint, signature = solana_token.mint_yacht_token(yacht_id, capacity, hash)
     except Exception as error:  # never let the chain break a registration
         logger.warning("create_yacht_token failed for yacht_id=%s: %s", yacht_id, type(error).__name__)
         return None
     logger.info("yacht token minted yacht_id=%s mint=%s signature=%s", yacht_id, mint, signature)
-    return mint
+    return mint, signature

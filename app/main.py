@@ -1,7 +1,7 @@
 """Ahoy Marina 웹 서버 (FastAPI).
 
 이 파일이 하는 일 (전체 흐름은 docs/FLOW.md 참고):
-  1. POST /yachts                 요트 등록 → DB 저장 → chain.create_yacht_token() 으로 요트 토큰 발행
+  1. POST /yachts                 요트 등록 → DB 저장 → chain.create_yacht_token() 으로 토큰 발행 + 정원·등록 지문 기록
   2. POST /yachts/{id}/documents  서류 업로드 → 파일 지문·기록 지문 계산 → 파일·DB 저장 → chain.record_hash() 로 온체인 기록
   3. GET  /yachts/{id}            요트 정보 + 서류 목록(해시, 시각) 조회
   4. GET  /                       대여업체 현장 앱(app/index.html) — 출항 전 점검 모바일 화면 3개
@@ -10,6 +10,7 @@
   7. GET  /verify/{id}             공개 확인 페이지 — 로그인 없이, 보는 사람의 브라우저가 해시 재계산·체인 대조
 
   8. POST /yachts/{id}/departures, /departures/{id}/arrival, /departures/{id}/chain  출항·입항 기록, 체인 다시 보내기
+  9. GET  /board/{token}           승객 페이지 — 요트에 붙인 QR 로 로그인 없이, 일행이 몇 명 탔는지 업체와 따로 남김
 
 블록체인 코드는 전부 chain/ 폴더에 있고, 이 파일은 chain 의 함수 네 개
 (create_yacht_token, record_capacity, record_hash, service_wallet_address)만 부릅니다. 그래서 나중에 chain/ 내부를
@@ -28,9 +29,8 @@ import os
 import re
 import uuid
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, Response
@@ -48,8 +48,11 @@ from chain import create_yacht_token, record_capacity, record_hash, service_wall
 PUBLIC_PATH = re.compile(
     r"^/(assets/.+|check|(verify|board)/[0-9a-f]{32}(/qr\.svg)?|public/departures(/[0-9a-f]{32})?|public/boarding/[0-9a-f]{32})$"
 )
-# 로그인 없이 쓸 수 있는 유일한 POST: 승객의 승선 신고. 출항 때마다 바뀌는 링크를 알아야 보낼 수 있습니다.
-PUBLIC_POST_PATH = re.compile(r"^/public/boarding/[0-9a-f]{32}$")
+# 로그인 없이 쓸 수 있는 유일한 기능: 승객이 일행 인원을 남기고(POST) 취소하기(DELETE). 요트에 붙인 QR 의 주소를 알아야 합니다.
+PUBLIC_WRITE_PATH = re.compile(r"^/public/boarding/[0-9a-f]{32}$")
+# 같은 휴대폰이 한 출항에 두 번 남기지 않게 브라우저에 주는 임의 값. 하루 동안 안 쓰면 사라집니다.
+BROWSER_COOKIE = "ahoy_browser"
+BROWSER_COOKIE_SECONDS = 24 * 60 * 60
 # 관리자 계정만 하는 일: 관리자 화면, 요트 등록, 정원 수정, 서류 업로드. 대여업체 계정은 현장 앱(출항·입항)만 씁니다.
 ADMIN_WRITE_PATH = re.compile(r"^/yachts(/[^/]+/documents)?$")
 # 출항 전 점검 4항목. 화면(checklist.js)과 같은 이름이고, 서버도 네 개가 모두 있는지 검사합니다.
@@ -121,7 +124,7 @@ class YachtUpdate(BaseModel):
 class DepartureCreate(BaseModel):
     """출항 전 체크리스트(``POST /yachts/{yacht_id}/departures``) 요청 스키마.
 
-    ``passenger_count`` 는 선원을 포함한 승선 인원이고, 승선 신고 수 + ``crew_count`` 와 같아야 합니다.
+    ``passenger_count`` 는 선원을 포함한 승선 인원이고, ``crew_count`` 는 그 가운데 선원 수입니다.
     개인정보(점검자·승객 이름)는 받지 않습니다. 모르는 필드는 무시됩니다.
     """
 
@@ -130,37 +133,10 @@ class DepartureCreate(BaseModel):
     checks: dict[str, bool] = Field(min_length=1)
 
 
-class BoardingCreate(BaseModel):
-    """승객의 승선 신고(``POST /public/boarding/{token}``) 요청 스키마. 공개 화면과 체인에는 쓰지 않습니다."""
+class PassengerCount(BaseModel):
+    """승객이 남기는 일행 인원(``POST /public/boarding/{token}``) 요청 스키마. 이름이나 연락처는 받지 않습니다."""
 
-    name: str = Field(min_length=1, max_length=50)
-    birth_date: date
-    phone: str = Field(max_length=30)
-    agreed: Literal[True]
-
-    @field_validator("name")
-    @classmethod
-    def strip_name(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("이름을 입력해 주세요.")
-        return value.strip()
-
-    @field_validator("birth_date")
-    @classmethod
-    def born_already(cls, value: date) -> date:
-        # 한국 날짜 기준. 120년보다 오래된 날짜는 잘못 누른 것으로 봅니다.
-        today = datetime.now(timezone(timedelta(hours=9))).date()
-        if not today.year - 120 <= value.year or value > today:
-            raise ValueError("생년월일을 확인해 주세요.")
-        return value
-
-    @field_validator("phone")
-    @classmethod
-    def digits_only(cls, value: str) -> str:
-        digits = re.sub(r"[\s()+-]", "", value)
-        if not re.fullmatch(r"[0-9]{9,15}", digits):
-            raise ValueError("연락처를 확인해 주세요.")
-        return digits
+    people: int = Field(ge=1, le=50)
 
 
 def login_required() -> HTMLResponse:
@@ -247,7 +223,7 @@ def create_app(
             인증 성공이면 원래 API 의 응답. 실패면 401 + ``WWW-Authenticate`` 헤더
             (브라우저가 로그인 창을 띄웁니다).
         """
-        public = {"GET": PUBLIC_PATH, "POST": PUBLIC_POST_PATH}.get(request.method)
+        public = {"GET": PUBLIC_PATH, "POST": PUBLIC_WRITE_PATH, "DELETE": PUBLIC_WRITE_PATH}.get(request.method)
         if public and public.match(request.url.path):
             return await call_next(request)
         authorization = request.headers.get("authorization", "")
@@ -307,50 +283,92 @@ def create_app(
 
     @app.get("/board/{token}/qr.svg")
     def board_qr(token: str, request: Request) -> Response:
-        """``GET /board/{token}/qr.svg`` : 승선 신고 페이지 QR."""
+        """``GET /board/{token}/qr.svg`` : 요트에 붙이는 승객용 QR. 요트마다 하나이고 바뀌지 않습니다."""
         return qr_code(request, f"/board/{token}")
 
     @app.get("/board/{token}", response_class=HTMLResponse)
     def board_page(token: str) -> str:
-        """``GET /board/{token}`` : 승객이 자기 휴대폰으로 여는 승선 신고 페이지(``app/board.html``)."""
+        """``GET /board/{token}`` : 승객이 자기 휴대폰으로 여는 인원 남기기 페이지(``app/board.html``)."""
         return Path(__file__).with_name("board.html").read_text(encoding="utf-8")
 
+    def party_of(request: Request, departure_id: str) -> str | None:
+        """이 브라우저가 이 출항에서 쓰는 일행 번호. 쿠키 값은 저장하지 않고, 출항마다 달라 서로 이어지지 않습니다."""
+        browser = request.cookies.get(BROWSER_COOKIE, "")
+        if not re.fullmatch(r"[0-9a-f]{32}", browser):
+            return None
+        return hashlib.sha256(f"{browser}:{departure_id}".encode()).hexdigest()[:32]
+
     @app.get("/public/boarding/{token}")
-    def public_boarding(token: str) -> dict:
-        """``GET /public/boarding/{token}`` : 승선 신고할 요트 이름과 선박번호. 출항해서 닫힌 링크면 404."""
-        yacht = storage.find_boarding_yacht(data_dir, token)
+    def public_boarding(token: str, request: Request, response: Response) -> dict:
+        """``GET /public/boarding/{token}`` : 승객 페이지가 보여 줄 요트와 지금 운항.
+
+        Returns:
+            ``{yacht_name, vessel_number, departure}``. 운항 중이 아니면 ``departure`` 는 ``None``, 운항 중이면
+            ``{id, created_at, passenger_count, crew_count, capacity, reported_people, my_people}``.
+        """
+        yacht = storage.find_boarding(data_dir, token)
         if yacht is None:
-            raise HTTPException(status_code=404, detail="닫힌 승선 신고예요. 직원에게 새 QR을 보여 달라고 해 주세요.")
-        return yacht
+            raise HTTPException(status_code=404, detail="없는 주소예요. 요트에 붙은 QR을 다시 찍어 주세요.")
+        browser = request.cookies.get(BROWSER_COOKIE, "")
+        if not re.fullmatch(r"[0-9a-f]{32}", browser):
+            browser = uuid.uuid4().hex
+        response.set_cookie(
+            BROWSER_COOKIE, browser, max_age=BROWSER_COOKIE_SECONDS, path="/public/boarding", httponly=True, samesite="lax"
+        )
+        departure = None
+        departure_id = yacht.pop("departure_id")
+        if departure_id:
+            record = storage.find_departure(data_dir, departure_id)
+            party = party_of(request, departure_id)
+            departure = {
+                **{key: record[key] for key in ("id", "created_at", "passenger_count", "crew_count", "capacity", "reported_people")},
+                "my_people": storage.find_party_people(data_dir, departure_id, party) if party else 0,
+            }
+        return {**yacht, "departure": departure}
+
+    def save_passenger_count(token: str, request: Request, response: Response, people: int | None) -> dict:
+        """일행 인원을 남기거나(``people``) 남긴 인원을 취소(``None``)하고 체인에 올립니다. 업체는 이 기록을 고칠 수 없습니다."""
+        departure = public_boarding(token, request, response)["departure"]
+        if departure is None:
+            raise HTTPException(status_code=409, detail="지금은 운항 중이 아니라 남길 수 없어요.")
+        party = party_of(request, departure["id"])
+        if party is None:
+            raise HTTPException(status_code=400, detail="쿠키가 꺼져 있어 남길 수 없어요. 쿠키를 켜고 다시 열어 주세요.")
+        mine = departure["my_people"]
+        if people and mine:
+            raise HTTPException(status_code=409, detail=f"이미 {mine}명으로 남겼어요.")
+        if not people and not mine:
+            raise HTTPException(status_code=409, detail="취소할 인원이 없어요.")
+        created_at = now_utc()
+        record = storage.find_departure(data_dir, departure["id"])
+        canonical_json, digest = fingerprint({
+            "schema": "ahoy:passengers:v1",
+            "yacht_id": record["yacht_id"],
+            "departure_id": record["id"],
+            "departure_sha256": record["sha256"],
+            "party": party,
+            "people": people or -mine,
+            "created_at": created_at,
+        })
+        count_id = storage.insert_passenger_count(
+            data_dir, record["id"], party, people or -mine, canonical_json, digest, created_at
+        )
+        if count_id is None:
+            raise HTTPException(status_code=409, detail="이미 남겼거나 더 받을 수 없는 운항이에요. 새로고침해 주세요.")
+        signature = record_hash(record["yacht_id"], digest)
+        if signature:
+            storage.set_passenger_count_signature(data_dir, count_id, signature)
+        return public_boarding(token, request, response)
 
     @app.post("/public/boarding/{token}", status_code=201)
-    def create_boarding(token: str, payload: BoardingCreate) -> dict:
-        """``POST /public/boarding/{token}`` : 승객 1명의 승선 신고를 저장합니다."""
-        yacht = public_boarding(token)
-        if not storage.insert_boarding_form(
-            data_dir, token, payload.name, payload.birth_date.isoformat(), payload.phone, now_utc()
-        ):
-            raise HTTPException(status_code=409, detail="승선 신고가 정원만큼 찼어요. 직원에게 알려 주세요.")
-        return yacht
+    def add_passengers(token: str, payload: PassengerCount, request: Request, response: Response) -> dict:
+        """``POST /public/boarding/{token}`` : 우리 일행이 몇 명 탔는지 남깁니다. 브라우저마다 출항 한 번에 한 번."""
+        return save_passenger_count(token, request, response, payload.people)
 
-    @app.get("/yachts/{yacht_id}/boarding")
-    def yacht_boarding(yacht_id: str) -> dict:
-        """``GET /yachts/{id}/boarding`` : 다음 출항의 승선 신고 링크 토큰과 신고한 승객 이름."""
-        boarding = storage.open_boarding(data_dir, yacht_id)
-        if boarding is None:
-            raise HTTPException(status_code=409, detail="운항 중이거나 없는 요트라 승선 신고를 받을 수 없어요.")
-        return boarding
-
-    @app.delete("/yachts/{yacht_id}/boarding/{form_id}", status_code=204)
-    def remove_boarding(yacht_id: str, form_id: str) -> None:
-        """``DELETE /yachts/{id}/boarding/{신고ID}`` : 타지 않는 승객의 신고를 출항 전에 뺍니다."""
-        if not storage.delete_boarding_form(data_dir, yacht_id, form_id):
-            raise HTTPException(status_code=404, detail="이미 빠졌거나 출항한 신고예요.")
-
-    @app.get("/departures/{departure_id}/boarding")
-    def departure_boarding(departure_id: str) -> list[dict]:
-        """``GET /departures/{id}/boarding`` : 그 출항의 승객 명단(로그인 필요). 석 달 뒤에는 비어 있습니다."""
-        return storage.find_departure_boarding(data_dir, departure_id)
+    @app.delete("/public/boarding/{token}")
+    def cancel_passengers(token: str, request: Request, response: Response) -> dict:
+        """``DELETE /public/boarding/{token}`` : 이 브라우저가 남긴 인원을 취소합니다. 취소한 사실도 기록에 남습니다."""
+        return save_passenger_count(token, request, response, None)
 
     @app.get("/check", response_class=HTMLResponse)
     def check_page() -> str:
@@ -384,6 +402,7 @@ def create_app(
             "tx_signature": departure["tx_signature"],
             "arrival_json": departure["arrival_json"],
             "arrival_tx_signature": departure["arrival_tx_signature"],
+            "passenger_counts": storage.find_passenger_counts(data_dir, departure_id),
             "service_wallet": service_wallet_address(),
         }
 
@@ -405,19 +424,19 @@ def create_app(
 
         순서:
             ① 요트 ID(랜덤 32자) 만들기
-            ② ``yachts`` 테이블에 저장
-            ③ ``chain.create_yacht_token(yacht_id)`` 로 Solana devnet 에 토큰 1개 발행
-            ④ 발행에 성공하면 받은 mint 주소를 DB 에 저장
-            ⑤ 정원을 체인에 올리고 거래 번호를 DB 에 저장
+            ② 이름·선박번호·선주·정원·시각으로 등록 원본을 만들고 지문 계산, ``yachts`` 테이블에 저장
+            ③ ``chain.create_yacht_token`` 으로 Solana devnet 에 토큰 1개 발행. 같은 거래에 정원과 등록 지문을 남김
+            ④ 발행에 성공하면 받은 mint 주소와 거래 번호를 DB 에 저장
 
-        토큰 발행이나 정원 전송이 실패해도 요트 등록 자체는 성공(201)으로 처리합니다.
+        토큰 발행이 실패해도 요트 등록 자체는 성공(201)으로 처리합니다.
+        그때 정원은 관리자가 정원을 다시 저장하면 따로 올라갑니다.
 
         Args:
             payload: 요트 이름, 선박번호, 소유주 이름, 정원.
 
         Returns:
             요트 정보 ``{id, name, vessel_number, owner_name, created_at, mint_address, capacity,
-            capacity_tx_signature}``.
+            capacity_tx_signature, registration_json, registration_tx_signature}``.
             ``mint_address`` 는 지갑이 없거나 발행에 실패하면 ``None`` 입니다.
 
         Raises:
@@ -426,17 +445,28 @@ def create_app(
         # ① 요트 고유 ID
         yacht_id = uuid.uuid4().hex
         created_at = now_utc()
-        # ② DB 저장
+        # ② 등록 원본과 지문, DB 저장
+        registration_json, digest = fingerprint({
+            "schema": "ahoy:yacht:v1",
+            "yacht_id": yacht_id,
+            "name": payload.name,
+            "vessel_number": payload.vessel_number,
+            "owner_name": payload.owner_name,
+            "capacity": payload.capacity,
+            "created_at": created_at,
+        })
         if not storage.insert_yacht(
-            data_dir, yacht_id, payload.name, payload.vessel_number, payload.owner_name, created_at, payload.capacity
+            data_dir, yacht_id, payload.name, payload.vessel_number, payload.owner_name, created_at, payload.capacity,
+            registration_json,
         ):
             raise HTTPException(status_code=409, detail=f"선박번호 {payload.vessel_number}는 이미 등록돼 있어요.")
 
         # ③ 블록체인: 요트 토큰 발행 (chain/__init__.py → chain/solana_token.py)
-        mint_address = create_yacht_token(yacht_id)
-        # ④ 발행 성공 시 토큰 주소 저장
+        mint_address, signature = create_yacht_token(yacht_id, payload.capacity, digest) or (None, None)
+        # ④ 발행 성공 시 토큰 주소와 거래 번호 저장. 정원도 이 거래에 들어 있습니다.
         if mint_address:
-            storage.set_mint_address(data_dir, yacht_id, mint_address)
+            storage.set_mint_address(data_dir, yacht_id, mint_address, signature)
+            storage.set_capacity_tx_signature(data_dir, yacht_id, payload.capacity, signature)
         return {
             "id": yacht_id,
             "name": payload.name,
@@ -445,11 +475,13 @@ def create_app(
             "created_at": created_at,
             "mint_address": mint_address,
             "capacity": payload.capacity,
-            "capacity_tx_signature": send_capacity(yacht_id, payload.capacity),
+            "capacity_tx_signature": signature,
+            "registration_json": registration_json,
+            "registration_tx_signature": signature,
         }
 
     def send_capacity(yacht_id: str, capacity: int) -> str | None:
-        """⑤ 저장한 정원을 체인에 올리고, 지금 정원의 거래 번호를 돌려줍니다. 못 올렸으면 ``None``."""
+        """바꾼 정원을 체인에 올리고, 지금 정원의 거래 번호를 돌려줍니다. 못 올렸으면 ``None``."""
         signature = record_capacity(yacht_id, capacity)
         if signature:
             storage.set_capacity_tx_signature(data_dir, yacht_id, capacity, signature)
@@ -564,7 +596,7 @@ def create_app(
             yacht_id: 조회할 요트 ID.
 
         Returns:
-            ``storage.find_yacht_history`` 결과. 서류는 올린 순이고, 파일명은 관리자에게만 줍니다.
+            ``storage.find_yacht_history`` 결과. 서류는 올린 순이고, 파일명과 승객용 QR 주소는 관리자에게만 줍니다.
 
         Raises:
             HTTPException: 없는 요트인 경우(404).
@@ -573,6 +605,7 @@ def create_app(
         if history is None:
             raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
         if request.state.role != "admin":
+            del history["boarding_token"]
             for document in history["documents"]:
                 del document["file_name"]
         return history
@@ -590,13 +623,15 @@ def create_app(
         """``POST /yachts/{yacht_id}/departures`` : 출항 체크리스트를 저장하고 해시를 온체인에 기록합니다.
 
         Raises:
-            HTTPException: 없는 요트(404), 점검 누락·정원 초과(422), 정원 미입력·이미 운항 중·승선 신고 수 불일치(409).
+            HTTPException: 없는 요트(404), 점검 누락·정원 초과·잘못된 선원 수(422), 정원 미입력·이미 운항 중(409).
         """
         yacht = storage.find_yacht_history(data_dir, yacht_id)
         if yacht is None:
             raise HTTPException(status_code=404, detail="요트를 찾을 수 없습니다.")
         if set(payload.checks) != CHECK_ITEMS or not all(payload.checks.values()):
             raise HTTPException(status_code=422, detail="안전 점검 4가지를 모두 완료해 주세요.")
+        if payload.crew_count > payload.passenger_count:
+            raise HTTPException(status_code=422, detail="선원 수가 승선 인원보다 많아요.")
         capacity = yacht["capacity"]
         if capacity is None:
             raise HTTPException(status_code=409, detail="이 요트는 정원이 없어요. 마리나 관리자에게 정원 입력을 요청해 주세요.")
@@ -605,40 +640,32 @@ def create_app(
                 status_code=422, detail=f"정원 {capacity}명을 넘었어요. 선원을 포함해 {capacity}명까지 탈 수 있어요."
             )
 
-        boarding_forms = payload.passenger_count - payload.crew_count
         departure_id = uuid.uuid4().hex
         created_at = now_utc()
         canonical_json, digest = fingerprint({
-            "schema": "ahoy:departure:v3",
+            "schema": "ahoy:departure:v4",
             "yacht_id": yacht_id,
             "passenger_count": payload.passenger_count,
             "crew_count": payload.crew_count,
-            "boarding_forms": boarding_forms,
             "capacity": capacity,
             "checks": payload.checks,
             "created_at": created_at,
         })
-        try:
-            saved = storage.insert_departure(
-                data_dir=data_dir,
-                departure_id=departure_id,
-                yacht_id=yacht_id,
-                inspector_name="",
-                passenger_count=payload.passenger_count,
-                checks_json=json.dumps(payload.checks, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
-                manifest_file_name=None,
-                manifest_file_sha256=None,
-                canonical_json=canonical_json,
-                sha256=digest,
-                created_at=created_at,
-                capacity=capacity,
-                crew_count=payload.crew_count,
-                boarding_forms=boarding_forms,
-            )
-        except storage.BoardingMismatch:
-            raise HTTPException(
-                status_code=409, detail="승선 신고 수와 선원 수를 더한 값이 승선 인원과 달라요. 명단을 다시 확인해 주세요."
-            ) from None
+        saved = storage.insert_departure(
+            data_dir=data_dir,
+            departure_id=departure_id,
+            yacht_id=yacht_id,
+            inspector_name="",
+            passenger_count=payload.passenger_count,
+            checks_json=json.dumps(payload.checks, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+            manifest_file_name=None,
+            manifest_file_sha256=None,
+            canonical_json=canonical_json,
+            sha256=digest,
+            created_at=created_at,
+            capacity=capacity,
+            crew_count=payload.crew_count,
+        )
         if not saved:
             raise HTTPException(status_code=409, detail="이미 운항 중인 요트예요. 입항을 먼저 기록해 주세요.")
         return send_to_chain(departure_id)

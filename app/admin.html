@@ -33,7 +33,7 @@
     </section>
 
     <section id="new-view" hidden>
-      <div class="screen-title"><h1>요트 등록</h1><p>등록하면 이 요트의 디지털 등록 표지(토큰)가 1개 발행돼요.</p></div>
+      <div class="screen-title"><h1>요트 등록</h1><p>등록하면 이 요트의 토큰이 1개 발행되고, 정원과 등록 정보의 지문이 함께 남아요.</p></div>
       <form id="yacht-form" class="stack form-narrow">
         <label class="field">요트 이름
           <input name="name" type="text" maxlength="200" required placeholder="예: ABC호">
@@ -64,6 +64,17 @@
       </form>
       <div id="detail-token" class="chain-note"></div>
       <a id="chain-link" class="btn chain-link" href="#/">체인 기록과 원본 보기</a>
+      <section class="share passenger-qr">
+        <img id="passenger-qr" class="share-qr" alt="승객용 QR 코드" width="180" height="180">
+        <div class="share-text">
+          <h2>승객용 QR</h2>
+          <p>인쇄해서 요트에 붙여 두세요. 승객이 찍으면 대여업체를 거치지 않고 몇 명 탔는지 직접 남겨요. 이름과 연락처는 받지 않아요.</p>
+          <div class="record-actions">
+            <a id="passenger-qr-file" class="btn" target="_blank" rel="noopener" href="#/">QR 크게 열기</a>
+            <a id="passenger-page" class="btn" target="_blank" rel="noopener" href="#/">승객 화면 열기</a>
+          </div>
+        </div>
+      </section>
       <div class="admin-grid detail-grid">
         <section class="panel">
           <h2>서류</h2>

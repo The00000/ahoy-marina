@@ -1,7 +1,7 @@
 // 공개 확인 판정 규칙. 실행: node --test tests/verdict.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
-import { judge } from "../app/static/js/domain/verdict.js";
+import { judge, needsHeadcountCheck } from "../app/static/js/domain/verdict.js";
 
 const HASH = "a".repeat(64);
 const AT = "2026-12-07T01:00:00+00:00";
@@ -50,4 +50,13 @@ test("읽지 못했거나 실패한 거래는 불일치가 아니라 확인 불�
 
 test("여러 문제가 겹치면 더 심각한 쪽", () => {
   assert.equal(run({ blockTime: after(9999), signers: ["Other"] }).kind, "mismatch");
+});
+
+test("승객이 남긴 인원이 업체가 적은 승객 수보다 많을 때만 확인 필요", () => {
+  const record = { passenger_count: 10, crew_count: 1 };
+  assert.equal(needsHeadcountCheck(record, 0), false);
+  assert.equal(needsHeadcountCheck(record, 9), false);
+  assert.equal(needsHeadcountCheck(record, 10), true);
+  assert.equal(needsHeadcountCheck({ passenger_count: 10, crew_count: null }, 10), false);
+  assert.equal(needsHeadcountCheck({ passenger_count: 10 }, 11), true);
 });

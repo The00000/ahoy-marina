@@ -6,7 +6,7 @@
   ③ _create_token_account   우리 지갑의 토큰 보관함(ATA) 만들기
   ④ _mint_to                보관함에 토큰 1개 발행
   ⑤ _remove_mint_authority  발행 권한 삭제 → 아무도 더 못 찍음 → 공급량 영원히 1
-  ⑥ memo_instruction        "ahoy:v1:yacht:<요트ID>" 메모로 이 토큰이 어느 요트 것인지 표시
+  ⑥ memo_instruction        "ahoy:v1:yacht:<요트ID>:capacity:<정원>:<등록 원본 SHA-256>" 메모
 
 지금은 토큰을 서비스 지갑이 보관합니다. 소유주 지갑으로 옮기는 건 다음 단계.
 SPL Token 은 Solana 의 표준 토큰 프로그램이라 직접 스마트컨트랙트를 만들 필요가 없습니다.
@@ -128,20 +128,13 @@ def _remove_mint_authority(mint: Pubkey, authority: Pubkey) -> Instruction:
     )
 
 
-def yacht_memo(yacht_id: str) -> str:
-    """⑥ 토큰 발행 트랜잭션에 남길 메모 문자열을 만듭니다.
-
-    Args:
-        yacht_id: 요트 ID.
-
-    Returns:
-        ``ahoy:v1:yacht:<요트ID>`` 형식의 문자열.
-    """
-    return f"{solana_memo.MEMO_PREFIX}:yacht:{yacht_id}"
+def yacht_memo(yacht_id: str, capacity: int, sha256_hex: str) -> str:
+    """⑥ 토큰 발행 트랜잭션에 남길 메모. 정원은 탐색기에서 바로 읽히고, 이름·선주는 지문으로만 들어갑니다."""
+    return f"{solana_memo.MEMO_PREFIX}:yacht:{yacht_id}:capacity:{capacity}:{sha256_hex}"
 
 
 def build_yacht_token_transaction(
-    payer: Keypair, mint: Keypair, yacht_id: str, rent_lamports: int, blockhash: Hash
+    payer: Keypair, mint: Keypair, memo: str, rent_lamports: int, blockhash: Hash
 ) -> Transaction:
     """명령 ①~⑥을 담은 트랜잭션을 만들고 서명합니다.
 
@@ -151,7 +144,7 @@ def build_yacht_token_transaction(
     Args:
         payer: 우리 지갑. 수수료·보증금을 내고, 토큰을 보관합니다.
         mint: 새로 만들 mint 계정의 키.
-        yacht_id: 메모에 남길 요트 ID.
+        memo: ``yacht_memo`` 로 만든 메모.
         rent_lamports: mint 계정 유지에 필요한 보증금 (lamport 단위).
         blockhash: 최근 blockhash.
 
@@ -173,25 +166,28 @@ def build_yacht_token_transaction(
         _create_token_account(owner, owner, mint.pubkey()),
         _mint_to(mint.pubkey(), get_associated_token_address(owner, mint.pubkey()), owner, 1),
         _remove_mint_authority(mint.pubkey(), owner),
-        solana_memo.memo_instruction(payer, yacht_memo(yacht_id)),
+        solana_memo.memo_instruction(payer, memo),
     ]
     message = Message.new_with_blockhash(instructions, owner, blockhash)
     return Transaction([payer, mint], message, blockhash)
 
 
 def mint_yacht_token(
-    yacht_id: str, rpc: solana_memo.SolanaRpc | None = None, payer: Keypair | None = None
+    yacht_id: str, capacity: int, sha256_hex: str,
+    rpc: solana_memo.SolanaRpc | None = None, payer: Keypair | None = None,
 ) -> tuple[str, str]:
     """요트 토큰을 발행합니다.
 
     순서: 지갑 읽기 → 새 mint 키 생성 → rent 보증금 조회 → blockhash 받기
     → 트랜잭션 만들기·서명 → 보내기
 
-    ``chain.create_yacht_token`` 과 ``chain/devnet_check.py`` 가 호출합니다.
+    ``chain.create_yacht_token`` 이 호출합니다.
     mint 키는 이 트랜잭션 서명에만 쓰고 버립니다 (발행 권한을 지웠으니 더 쓸 일이 없습니다).
 
     Args:
         yacht_id: 요트 ID.
+        capacity: 등록한 정원.
+        sha256_hex: 등록 원본의 SHA-256.
         rpc: 사용할 RPC 클라이언트. 없으면 ``solana_memo.rpc_url()`` 로 만듭니다.
         payer: 서명할 지갑. 없으면 ``solana_memo.keypair_path()`` 에서 읽습니다.
 
@@ -208,7 +204,7 @@ def mint_yacht_token(
     mint = Keypair()
     rent = rpc.call("getMinimumBalanceForRentExemption", [MINT_ACCOUNT_SIZE])
     transaction = build_yacht_token_transaction(
-        payer, mint, yacht_id, rent, rpc.latest_blockhash()
+        payer, mint, yacht_memo(yacht_id, capacity, sha256_hex), rent, rpc.latest_blockhash()
     )
     signature = rpc.send_transaction(transaction)
     return str(mint.pubkey()), signature

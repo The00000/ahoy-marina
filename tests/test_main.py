@@ -81,20 +81,32 @@ class YachtApiTests(unittest.TestCase):
         history = self.client.get(f"/yachts/{yacht_id}")
         self.assertEqual(history.status_code, 200)
         self.assertEqual(history.json()["name"], "Sea Star")
-        changes = history.json().pop("capacity_changes")
+        changes = history.json()["capacity_changes"]
         self.assertEqual([(c["capacity"], c["changed_at"]) for c in changes], [(10, response.json()["created_at"])])
-        self.assertEqual(history.json(), {**response.json(), "documents": [], "capacity_changes": changes})
+        self.assertEqual(history.json(), {
+            **response.json(), "documents": [], "capacity_changes": changes, "passenger_counts": [],
+            "boarding_token": history.json()["boarding_token"],
+        })
 
     def test_registration_stores_yacht_token_mint(self):
-        """발행한 mint 주소가 응답과 DB 에 저장됩니다."""
-        with patch("app.main.create_yacht_token", return_value="MintAddress111") as mint:
+        """발행 거래에 정원과 등록 원본의 지문이 들어가고, mint 주소와 거래 번호가 저장됩니다. 정원은 따로 보내지 않습니다."""
+        with patch("app.main.create_yacht_token", return_value=("MintAddress111", "SigMint")) as mint, \
+                patch("app.main.record_capacity") as capacity:
             response = self.register_yacht()
+        capacity.assert_not_called()
         self.assertEqual(response.status_code, 201)
         yacht_id = response.json()["id"]
-        mint.assert_called_once_with(yacht_id)
+        original = response.json()["registration_json"]
+        mint.assert_called_once_with(yacht_id, 10, hashlib.sha256(original.encode()).hexdigest())
+        self.assertEqual(json.loads(original), {
+            "schema": "ahoy:yacht:v1", "yacht_id": yacht_id, "name": "Sea Star", "vessel_number": "BC-204",
+            "owner_name": "A. Owner", "capacity": 10, "created_at": response.json()["created_at"],
+        })
         self.assertEqual(response.json()["mint_address"], "MintAddress111")
         history = self.client.get(f"/yachts/{yacht_id}").json()
         self.assertEqual(history["mint_address"], "MintAddress111")
+        self.assertEqual((history["registration_tx_signature"], history["capacity_tx_signature"]), ("SigMint", "SigMint"))
+        self.assertEqual(history["capacity_changes"][0]["tx_signature"], "SigMint")
 
     def test_registration_works_when_token_mint_fails(self):
         """토큰 발행이 실패해도 요트 등록은 성공합니다."""
@@ -372,19 +384,18 @@ class YachtApiTests(unittest.TestCase):
         dep = self.depart(yacht_id, 8)
         self.assertEqual(dep.status_code, 201)
         original = json.loads(dep.json()["canonical_json"])
-        self.assertEqual((original["schema"], original["capacity"]), ("ahoy:departure:v3", 8))
+        self.assertEqual((original["schema"], original["capacity"]), ("ahoy:departure:v4", 8))
         self.assertEqual(self.client.patch(f"/yachts/{yacht_id}", json={"capacity": 12}).json()["capacity"], 12)
         saved = self.client.get(f"/yachts/{yacht_id}/departures").json()[0]
         self.assertEqual(saved["capacity"], 8)
         self.assertEqual(saved["canonical_json"], dep.json()["canonical_json"])
 
     def test_capacity_goes_on_chain_when_registered_and_changed(self):
-        """요트를 등록하거나 정원을 바꾸면 그 정원을 체인에 올리고 거래 번호를 저장합니다."""
-        with patch("app.main.record_capacity", return_value="SigCap10") as record:
+        """첫 정원은 토큰 발행 거래에, 바꾼 정원은 따로 체인에 올리고 거래 번호를 저장합니다."""
+        with patch("app.main.create_yacht_token", return_value=("Mint", "SigMint")):
             yacht = self.register_yacht().json()
         yacht_id = yacht["id"]
-        record.assert_called_once_with(yacht_id, 10)
-        self.assertEqual(yacht["capacity_tx_signature"], "SigCap10")
+        self.assertEqual(yacht["capacity_tx_signature"], "SigMint")
         with patch("app.main.record_capacity", return_value="SigCap12") as record:
             changed = self.client.patch(f"/yachts/{yacht_id}", json={"capacity": 12}).json()
         record.assert_called_once_with(yacht_id, 12)
@@ -392,12 +403,12 @@ class YachtApiTests(unittest.TestCase):
         saved = self.client.get(f"/yachts/{yacht_id}").json()
         self.assertEqual(saved["capacity_tx_signature"], "SigCap12")
         self.assertEqual(
-            [(c["capacity"], c["tx_signature"]) for c in saved["capacity_changes"]], [(10, "SigCap10"), (12, "SigCap12")]
+            [(c["capacity"], c["tx_signature"]) for c in saved["capacity_changes"]], [(10, "SigMint"), (12, "SigCap12")]
         )
 
     def test_capacity_chain_failure_does_not_block_and_saving_again_retries(self):
         """체인이 실패해도 정원 저장과 출항은 됩니다. 옛 거래는 새 정원에 남지 않고, 같은 정원을 다시 저장하면 다시 보냅니다."""
-        with patch("app.main.record_capacity", return_value="SigCap10"):
+        with patch("app.main.create_yacht_token", return_value=("Mint", "SigMint")):
             yacht_id = self.register_yacht().json()["id"]
         save = lambda: self.client.patch(f"/yachts/{yacht_id}", json={"capacity": 12}).json()["capacity_tx_signature"]
         with patch("app.main.record_capacity", return_value=None):
@@ -494,84 +505,100 @@ class YachtApiTests(unittest.TestCase):
         for path in (f"/departures/{dep['id']}/arrival", f"/departures/{dep['id']}/chain"):
             self.assertEqual(self.client.post(path).status_code, 401)
 
-    def board(self, token, name="이승객", **fields):
-        """승객이 로그인 없이 승선 신고를 내는 헬퍼입니다."""
-        body = {"name": name, "birth_date": "1990-01-02", "phone": "010-1234-5678", "agreed": True, **fields}
-        return self.client.post(f"/public/boarding/{token}", json=body, auth=None)
+    def passenger(self, yacht_id):
+        """요트에 붙은 QR 을 연 승객 휴대폰 하나. 로그인은 없고 쿠키는 휴대폰마다 따로입니다."""
+        token = self.client.get(f"/yachts/{yacht_id}").json()["boarding_token"]
+        phone = TestClient(self.client.app)
+        self.addCleanup(phone.close)
+        return phone, f"/public/boarding/{token}"
 
-    def test_boarding_forms_must_match_the_departure(self):
-        """승객 신고 수와 선원 수를 더한 값이 승선 인원과 같아야 출항이 저장되고, 쓴 링크는 닫힙니다."""
+    def test_passengers_record_their_own_headcount_once_per_departure(self):
+        """승객은 업체를 거치지 않고 출항마다 한 번 남깁니다. 정원을 넘어도 받고, 업체가 적은 인원은 바뀌지 않습니다."""
         yacht_id = self.register_yacht(capacity=4).json()["id"]
-        token = self.client.get(f"/yachts/{yacht_id}/boarding").json()["token"]
-        for name in ("가", "나", "다"):
-            self.assertEqual(self.board(token, name).status_code, 201)
-        waiting = self.client.get(f"/yachts/{yacht_id}/boarding").json()
-        self.assertEqual((waiting["token"], [f["name"] for f in waiting["forms"]]), (token, ["가", "나", "다"]))
-        self.assertEqual(set(waiting["forms"][0]), {"id", "name", "created_at"})
+        phone, url = self.passenger(yacht_id)
+        other, _ = self.passenger(yacht_id)
+        self.assertEqual(phone.get(url).json(), {"yacht_name": "Sea Star", "vessel_number": "BC-204", "departure": None})
+        self.assertEqual(phone.post(url, json={"people": 2}).status_code, 409)  # 아직 출항 전
 
-        send = lambda total, crew: self.client.post(
-            f"/yachts/{yacht_id}/departures", json={"passenger_count": total, "crew_count": crew, "checks": CHECKS})
-        self.assertEqual(send(2, 1).status_code, 409)  # 신고는 3명인데 1명으로 적음
-        self.assertEqual(send(5, 2).status_code, 422)  # 정원 초과
-        self.assertEqual(self.client.delete(f"/yachts/{yacht_id}/boarding/{waiting['forms'][2]['id']}").status_code, 204)
-        dep = send(3, 1)
-        self.assertEqual(dep.status_code, 201)
-        original = json.loads(dep.json()["canonical_json"])
-        self.assertEqual((original["passenger_count"], original["crew_count"], original["boarding_forms"]), (3, 1, 2))
+        dep = self.client.post(
+            f"/yachts/{yacht_id}/departures", json={"passenger_count": 4, "crew_count": 1, "checks": CHECKS}).json()
+        for people in (0, -1, 51, "x"):
+            self.assertEqual(phone.post(url, json={"people": people}).status_code, 422)
+        with patch("app.main.record_hash", return_value="SigPeople") as record:
+            saved = phone.post(url, json={"people": 3})
+        self.assertEqual(saved.status_code, 201)
+        self.assertEqual((saved.json()["departure"]["my_people"], saved.json()["departure"]["reported_people"]), (3, 3))
+        self.assertEqual(phone.post(url, json={"people": 3}).json()["detail"], "이미 3명으로 남겼어요.")
+        other.get(url)
+        self.assertEqual(other.post(url, json={"people": 5}).json()["departure"]["reported_people"], 8)
 
-        self.assertEqual(self.board(token).status_code, 404)
-        people = self.client.get(f"/departures/{dep.json()['id']}/boarding").json()
-        self.assertEqual([(p["name"], p["phone"]) for p in people], [("가", "01012345678"), ("나", "01012345678")])
-        # 출항한 신고는 뺄 수 없고, 운항 중에는 새 신고를 받지 않습니다.
-        self.assertEqual(self.client.delete(f"/yachts/{yacht_id}/boarding/{waiting['forms'][0]['id']}").status_code, 404)
-        self.assertEqual(self.client.get(f"/yachts/{yacht_id}/boarding").status_code, 409)
-        self.arrive(dep.json()["id"])
-        following = self.client.get(f"/yachts/{yacht_id}/boarding").json()
-        self.assertNotEqual(following["token"], token)
-        self.assertEqual(following["forms"], [])
+        self.client.auth = None
+        public = self.client.get(f"/public/departures/{dep['id']}").json()
+        self.client.auth = ("test", "random:test-password")
+        self.assertEqual(public["canonical_json"], dep["canonical_json"])
+        first = public["passenger_counts"][0]
+        original = json.loads(first["canonical_json"])
+        self.assertEqual((original["people"], original["departure_sha256"]), (3, dep["sha256"]))
+        self.assertEqual(first["tx_signature"], "SigPeople")
+        record.assert_called_once_with(yacht_id, hashlib.sha256(first["canonical_json"].encode()).hexdigest())
+        self.assertEqual(self.client.get("/yachts").json()[0]["latest_departure"]["reported_people"], 8)
+        # 쿠키 값은 어디에도 저장하지 않습니다.
+        self.assertNotIn(phone.cookies["ahoy_browser"], json.dumps(self.client.get(f"/yachts/{yacht_id}").json()))
 
-    def test_boarding_details_stay_private(self):
-        """승객 정보는 로그인해야 보이고, 공개 원본·요트 정보·체인 원본에는 없습니다."""
+        self.arrive(dep["id"])
+        self.assertEqual(other.delete(url).status_code, 409)  # 입항한 기록은 그대로
+        self.depart(yacht_id, 4)
+        again = phone.post(url, json={"people": 1}).json()["departure"]  # 다음 출항에는 다시 남길 수 있음
+        self.assertEqual((again["my_people"], again["reported_people"]), (1, 1))
+
+    def test_passenger_can_cancel_and_the_cancellation_is_kept(self):
+        """취소는 지우지 않고 음수 기록을 더합니다. 다른 휴대폰이 남긴 인원은 취소할 수 없습니다."""
         yacht_id = self.register_yacht().json()["id"]
-        token = self.client.get(f"/yachts/{yacht_id}/boarding").json()["token"]
-        self.board(token, "비밀승객")
-        with patch("app.main.record_hash", return_value="Sig"):
-            dep = self.client.post(
-                f"/yachts/{yacht_id}/departures", json={"passenger_count": 2, "crew_count": 1, "checks": CHECKS}).json()
-        for path in (f"/yachts/{yacht_id}", f"/yachts/{yacht_id}/departures", "/yachts", f"/public/departures/{dep['id']}"):
-            with self.subTest(path=path):
-                text = self.client.get(path).text
-                self.assertFalse("비밀승객" in text or "01012345678" in text or token in text)
-        self.client.auth = None
-        for method, path in (("get", f"/yachts/{yacht_id}/boarding"), ("get", f"/departures/{dep['id']}/boarding"),
-                             ("delete", f"/yachts/{yacht_id}/boarding/1")):
-            self.assertEqual(getattr(self.client, method)(path).status_code, 401)
+        dep = self.depart(yacht_id, 5).json()
+        phone, url = self.passenger(yacht_id)
+        other, _ = self.passenger(yacht_id)
+        self.assertEqual(phone.post(url, json={"people": 2}).status_code, 400)  # 쿠키가 없는 브라우저
+        for client in (phone, other):
+            client.get(url)
+        phone.post(url, json={"people": 3})
+        self.assertEqual(other.delete(url).status_code, 409)
+        self.assertEqual(phone.delete(url).json()["departure"]["reported_people"], 0)
+        self.assertEqual(phone.post(url, json={"people": 2}).json()["departure"]["reported_people"], 2)
+        counts = self.client.get(f"/public/departures/{dep['id']}").json()["passenger_counts"]
+        self.assertEqual([c["people"] for c in counts], [3, -3, 2])
 
-    def test_boarding_form_input_capacity_and_public_pages(self):
-        """잘못된 입력은 422, 정원만큼 차면 409. 승객 화면과 QR 은 로그인 없이 열립니다."""
-        yacht_id = self.register_yacht(capacity=1).json()["id"]
-        token = self.client.get(f"/yachts/{yacht_id}/boarding").json()["token"]
-        for bad in ({"name": " "}, {"birth_date": "2999-01-01"}, {"birth_date": "x"}, {"phone": "12"}, {"agreed": False}):
-            with self.subTest(bad=bad):
-                self.assertEqual(self.board(token, **{"name": "가", **bad}).status_code, 422)
-        self.assertEqual(self.board(token).status_code, 201)
-        self.assertEqual(self.board(token).status_code, 409)
+    def test_pressing_many_times_at_once_saves_one_headcount(self):
+        """같은 휴대폰이 동시에 여러 번 보내도 하나만 저장하고, 한 출항에 받는 수에는 한도가 있습니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        self.depart(yacht_id, 5)
+        phone, url = self.passenger(yacht_id)
+        phone.get(url)
+        with ThreadPoolExecutor(8) as pool:
+            codes = sorted(pool.map(lambda _: phone.post(url, json={"people": 2}).status_code, range(8)))
+        self.assertEqual(codes, [201] + [409] * 7)
+        self.assertEqual(phone.get(url).json()["departure"]["reported_people"], 2)
+        other, _ = self.passenger(yacht_id)
+        other.get(url)
+        with patch("app.storage.MAX_PASSENGER_COUNTS", 1):
+            self.assertEqual(other.post(url, json={"people": 1}).status_code, 409)
+            self.assertEqual(phone.delete(url).status_code, 200)
+
+    def test_passenger_page_is_public_but_its_address_is_admin_only(self):
+        """승객 페이지와 QR 은 로그인 없이 열리고, 요트마다 주소가 하나입니다. 업체 계정에는 주소를 주지 않습니다."""
+        yacht_id = self.register_yacht().json()["id"]
+        token = self.client.get(f"/yachts/{yacht_id}").json()["boarding_token"]
+        self.assertNotIn("boarding_token", self.client.get(f"/yachts/{yacht_id}", auth=("crew", "crew-password")).json())
+        self.arrive(self.depart(yacht_id, 2).json()["id"])
+        self.assertEqual(self.client.get(f"/yachts/{yacht_id}").json()["boarding_token"], token)
         self.client.auth = None
-        self.assertEqual(self.client.get(f"/public/boarding/{token}").json(), {"yacht_name": "Sea Star", "vessel_number": "BC-204"})
         self.assertEqual(self.client.get(f"/board/{token}").status_code, 200)
         self.assertEqual(self.client.get(f"/board/{token}/qr.svg").headers["content-type"], "image/svg+xml")
         self.assertEqual(self.client.get(f"/public/boarding/{'0' * 32}").status_code, 404)
 
-    def test_boarding_forms_are_deleted_after_three_months(self):
-        """석 달이 지난 승선 신고는 서버가 켜질 때와 새 신고를 받을 때 지웁니다."""
+    def test_crew_cannot_exceed_people_on_board(self):
         yacht_id = self.register_yacht().json()["id"]
-        token = self.client.get(f"/yachts/{yacht_id}/boarding").json()["token"]
-        self.board(token, "옛날")
-        with closing(sqlite3.connect(self.data_dir / "app.db")) as connection, connection:
-            connection.execute("UPDATE boarding_forms SET created_at = '2020-01-01T00:00:00+00:00'")
-        self.board(token, "지금")
-        forms = self.client.get(f"/yachts/{yacht_id}/boarding").json()["forms"]
-        self.assertEqual([f["name"] for f in forms], ["지금"])
+        res = self.client.post(f"/yachts/{yacht_id}/departures", json={"passenger_count": 2, "crew_count": 3, "checks": CHECKS})
+        self.assertEqual(res.status_code, 422)
 
     def test_duplicate_vessel_number_is_rejected(self):
         """대소문자와 앞뒤 공백만 다른 선박번호는 409 이고 토큰도 발행하지 않습니다."""
@@ -788,7 +815,11 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual((yachts["y1"]["capacity"], yachts["y1"]["at_sea"]), (None, None))
             old = storage.find_departure(data_dir, "d1")
             self.assertEqual((old["canonical_json"], old["sha256"], old["tx_signature"]), ('{"v":1}', "h1", "Sig1"))
-            [document] = storage.find_yacht_history(data_dir, "y1")["documents"]
+            self.assertEqual(old["reported_people"], 0)
+            first, second = (storage.find_yacht_history(data_dir, yacht_id) for yacht_id in ("y1", "y2"))
+            self.assertIsNone(first["registration_json"])
+            self.assertTrue(first["boarding_token"] and first["boarding_token"] != second["boarding_token"])
+            [document] = first["documents"]
             self.assertEqual((document["sha256"], document["file_name"], document["record_sha256"]), ("hash", None, None))
             self.assertFalse(storage.set_arrival(data_dir, "d1", "2026-12-07T00:00:00+00:00", "{}", "h"))
 

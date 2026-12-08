@@ -52,3 +52,14 @@ export function judge({ chain, hash, yachtId, recordedAt, serviceWallet }) {
   if (delay < -TOLERANCE_MS) return { kind: "caution", text: "내용은 같지만 적힌 시각과 남긴 시각이 맞지 않아요" };
   return { kind: "match", text: "일치해요. 그때 남긴 기록이고, 그 뒤로 바뀌지 않았어요" };
 }
+
+/**
+ * 승객들이 직접 남긴 인원이 업체가 적은 승객 수보다 많은지. 안 남긴 승객도 있어서 적은 것은 정상입니다.
+ * 선원 수를 따로 적지 않던 예전 기록은 승선 인원 전체와 비교해요.
+ *
+ * @param {{ passenger_count: number, crew_count?: number|null }} record
+ * @param {number} reported
+ */
+export function needsHeadcountCheck(record, reported) {
+  return reported > record.passenger_count - (record.crew_count || 0);
+}

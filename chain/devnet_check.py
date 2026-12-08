@@ -16,7 +16,7 @@ from pathlib import Path
 
 import httpx
 
-from chain import read_recorded_hash, solana_memo
+from chain import read_recorded_hash, solana_memo, solana_token
 
 failures: list[str] = []
 
@@ -60,10 +60,14 @@ def main(argv: list[str]) -> int:
     # 같은 선박번호는 거절되므로 실행할 때마다 다른 번호를 씁니다.
     body = {"name": "점검용-devnet", "vessel_number": f"CHECK-{int(time.time())}", "owner_name": "점검", "capacity": 4}
     yacht = staff.post("/yachts", json=body).json()
+    yacht_id = yacht["id"]
     mint = yacht.get("mint_address")
     if check("요트 등록 + 토큰 발행", bool(mint), f"yacht={yacht.get('id')} mint={mint}"):
         account = until(lambda: rpc("getAccountInfo", [mint, {"encoding": "jsonParsed"}]).get("result", {}).get("value"))
         check("체인: 토큰 mint 계정 존재", bool(account))
+        digest = hashlib.sha256(yacht["registration_json"].encode("utf-8")).hexdigest()
+        memo = until(lambda: solana_memo.read_memo(yacht["registration_tx_signature"]))
+        check("체인: 발행 거래에 정원과 등록 지문", memo == solana_token.yacht_memo(yacht["id"], 4, digest), f"memo={memo}")
     check("등록: 같은 선박번호 409", staff.post("/yachts", json=body).status_code == 409)
     history = staff.get(f"/yachts/{yacht['id']}").json()
     check("조회: 요트 정보에 mint 저장됨", history.get("mint_address") == mint)
@@ -84,7 +88,7 @@ def main(argv: list[str]) -> int:
     checks = {k: True for k in ("manifest_checked", "id_verified", "lifejacket_worn", "safety_weather_briefed")}
     over = staff.post(f"/yachts/{yacht['id']}/departures", json={"passenger_count": 5, "crew_count": 5, "checks": checks})
     check("출항: 정원 초과 422", over.status_code == 422)
-    dep = staff.post(f"/yachts/{yacht['id']}/departures", json={"passenger_count": 3, "crew_count": 3, "checks": checks}).json()
+    dep = staff.post(f"/yachts/{yacht['id']}/departures", json={"passenger_count": 3, "crew_count": 1, "checks": checks}).json()
     sig = dep.get("tx_signature")
     check("출항 기록 저장 + Memo 전송", bool(sig), f"tx={sig}")
     original = public.get(f"/public/departures/{dep.get('id')}")
@@ -98,6 +102,16 @@ def main(argv: list[str]) -> int:
     check("공개: 확인 페이지 200", public.get(f"/verify/{dep.get('id')}").status_code == 200)
     check("공개: QR 200", public.get(f"/verify/{dep.get('id')}/qr.svg").status_code == 200)
     check("조회: 출항 이력", any(d["id"] == dep.get("id") for d in staff.get(f"/yachts/{yacht['id']}/departures").json()))
+
+    # 승객이 QR 로 남긴 인원 → Memo (로그인 없이, 쿠키로 한 번만)
+    boarding = f"/public/boarding/{staff.get(f'/yachts/{yacht_id}').json()['boarding_token']}"
+    public.get(boarding)
+    check("승객: 일행 인원 남기기", public.post(boarding, json={"people": 2}).status_code == 201)
+    check("승객: 같은 브라우저는 한 번만 409", public.post(boarding, json={"people": 2}).status_code == 409)
+    [count] = public.get(f"/public/departures/{dep.get('id')}").json()["passenger_counts"]
+    on_chain = until(lambda: read_recorded_hash(yacht_id, count["tx_signature"])) if count["tx_signature"] else None
+    check("체인: 승객 인원 해시 = 체인 Memo",
+          on_chain == hashlib.sha256(count["canonical_json"].encode("utf-8")).hexdigest(), f"tx={count['tx_signature']}")
 
     # 입항 → Memo
     arrived = staff.post(f"/departures/{dep.get('id')}/arrival").json()

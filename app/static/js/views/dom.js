@@ -1,3 +1,5 @@
+import { needsHeadcountCheck } from "../domain/verdict.js";
+
 /**
  * 작은 DOM 헬퍼. ``text`` 가 배열이면 자식 노드(문자열 또는 Node)로 붙입니다.
  *
@@ -39,4 +41,26 @@ export function recordBadge(ready) {
 /** 64자리 해시를 8자씩 끊어 보여 줍니다. 공백 문자를 넣지 않아 복사하면 원래 값 그대로예요. */
 export function hashCode(hex) {
   return el("code", "hash", hex.match(/.{1,8}/g).map((part) => el("span", "", part)));
+}
+
+/** 업체가 적은 인원과 승객이 직접 남긴 인원을 나란히 적습니다. ``<dl class="facts">`` 에 넣어요. */
+export function headcountFacts(record, reported) {
+  const fact = (label, value) => el("div", "", [el("dt", "", label), el("dd", "", value)]);
+  const facts = [fact("승선 인원", record.capacity ? `${record.passenger_count}명 / 정원 ${record.capacity}명` : `${record.passenger_count}명`)];
+  // 선원을 나눠 적기 전의 기록에는 구성이 없어요.
+  if (Number.isInteger(record.crew_count)) {
+    facts.push(fact("업체가 적은 인원", `승객 ${record.passenger_count - record.crew_count}명, 선원 ${record.crew_count}명`));
+  }
+  if (record.capacity) facts.push(fact("승객이 남긴 인원", reported ? `${reported}명` : "없음"));
+  return facts;
+}
+
+/** 승객이 남긴 인원이 더 많을 때의 안내. 장난이나 실수일 수도 있어 위반이라고 하지 않아요. 문제없으면 빈 배열. */
+export function headcountWarning(record, reported) {
+  if (!needsHeadcountCheck(record, reported)) return [];
+  const recorded = record.passenger_count - (record.crew_count || 0);
+  return [el("div", "verdict caution headcount-warning", [
+    el("strong", "", "인원 확인 필요"),
+    ` 승객이 남긴 인원은 ${reported}명인데 업체 기록은 ${recorded}명이에요. 잘못 누른 것일 수도 있으니 실제 인원을 확인해 주세요.`,
+  ])];
 }

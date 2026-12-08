@@ -1,6 +1,6 @@
 # Ahoy Marina 동작 흐름
 
-> 요트 등록 → 토큰 발행 → 서류 업로드 → 출항 점검 → 입항 → 공개 확인
+> 요트 등록 → 토큰 발행 → 서류 업로드 → 출항 점검 → 승객 인원 → 입항 → 공개 확인
 > README.md 의 Mermaid 그림과 같은 내용입니다. 함수 이름 옆 경로가 실제 코드 위치예요.
 
 ## 0. 전체 그림
@@ -25,7 +25,7 @@
                                                ▼
                                    Solana devnet (api.devnet.solana.com)
                                     - SPL Token 프로그램 (요트 토큰)
-                                    - Memo 프로그램     (서류·출항·입항 지문)
+                                    - Memo 프로그램     (서류·출항·입항·승객 인원 지문)
 ```
 
 규칙: `app/` 은 `chain/` 의 **함수 4개만** 압니다(`create_yacht_token`, `record_capacity`, `record_hash`, `service_wallet_address`). 블록체인 세부사항은 전부 `chain/` 안에 있어요.
@@ -38,10 +38,11 @@
    ▼
 register_yacht()                         app/main.py
    ├─ ① yacht_id = uuid4 (랜덤 32자)
-   ├─ ② storage.insert_yacht()           app/storage.py   INSERT yachts (DB), 같은 선박번호면 409
-   ├─ ③ create_yacht_token(yacht_id)     chain/__init__.py
+   ├─ ② 원본 JSON(ahoy:yacht:v1: 이름, 선박번호, 선주, 정원) → SHA-256
+   │    storage.insert_yacht()           app/storage.py   INSERT yachts (DB), 같은 선박번호면 409
+   ├─ ③ create_yacht_token(yacht_id, 정원, SHA-256)  chain/__init__.py
    │       ├─ 지갑 파일 없음? → None (끝)
-   │       └─ mint_yacht_token(yacht_id) chain/solana_token.py
+   │       └─ mint_yacht_token()         chain/solana_token.py
    │             ├─ load_keypair()       chain/solana_memo.py   지갑 읽기
    │             ├─ Keypair()            새 mint 키
    │             ├─ getMinimumBalanceForRentExemption  보증금 조회
@@ -53,17 +54,15 @@ register_yacht()                         app/main.py
    │             │     │ ③ _create_token_account 보관함(ATA)    │
    │             │     │ ④ _mint_to              1개 발행       │
    │             │     │ ⑤ _remove_mint_authority 추가 발행 금지 │
-   │             │     │ ⑥ memo "ahoy:v1:yacht:<yacht_id>"      │
+   │             │     │ ⑥ memo 정원 + 등록 지문                │
    │             │     └────────────────────────────────────────┘
    │             └─ send_transaction()   → (mint 주소, 서명)
-   ├─ ④ 성공 시 storage.set_mint_address()  app/storage.py
-   ├─ ⑤ record_capacity(yacht_id, 정원)  memo "ahoy:v1:capacity:<yacht_id>:<정원>"
-   │       └─ 성공 시 storage.set_capacity_tx_signature()
+   ├─ ④ 성공 시 storage.set_mint_address(), set_capacity_tx_signature()  app/storage.py
    ▼
 응답 {id, ..., mint_address, capacity, capacity_tx_signature}   (실패한 값은 null, 등록은 성공)
 ```
 
-정원을 바꾸는 `PATCH /yachts/{id}` 도 DB 저장 뒤 ⑤ 를 똑같이 합니다.
+⑥ 의 메모는 `ahoy:v1:yacht:<yacht_id>:capacity:<정원>:<SHA-256>` 입니다. 정원을 바꾸는 `PATCH /yachts/{id}` 는 DB 저장 뒤 `record_capacity()` 로 `ahoy:v1:capacity:<yacht_id>:<정원>` 을 따로 남깁니다.
 
 ## 2. 서류 업로드 → 해시 → Memo 기록
 
@@ -94,17 +93,20 @@ upload_document()                        app/main.py
 ## 3. 출항 점검 → 입항
 
 ```
-대여업체 [출항 준비] → GET /yachts/{yacht_id}/boarding → 승선 신고 QR
-승객이 QR 촬영 → /board/{token} → POST /public/boarding/{token}  (name, birth_date, phone, agreed)
-
 대여업체 [출항 기록 저장]
    │  POST /yachts/{yacht_id}/departures  (passenger_count, crew_count, checks)
    ▼
 create_departure()                       app/main.py
    ├─ ① 점검 4항목이 모두 참인지 (422), 정원이 있는지 (409), 정원 이하인지 (422)
-   ├─ ② 원본 JSON(ahoy:departure:v3) → SHA-256
-   ├─ ③ storage.insert_departure()       이미 운항 중이거나 인원 ≠ 승선 신고 수 + 선원이면 409
+   ├─ ② 원본 JSON(ahoy:departure:v4) → SHA-256
+   ├─ ③ storage.insert_departure()       이미 운항 중이면 409
    └─ ④ send_to_chain()                  Memo 전송, 서명 저장
+
+승객이 요트에 붙은 QR 촬영 → /board/{token}   로그인 없음, 운항 중에만
+   │  POST /public/boarding/{token}  (people)   취소는 DELETE
+   ▼
+save_passenger_count() → 원본 JSON(ahoy:passengers:v1, 출항 해시 포함) → storage.insert_passenger_count() → record_hash()
+   └─ 승객이 남긴 합계 > 업체가 적은 승객 수 이면 화면에 "인원 확인 필요" (domain/verdict.js needsHeadcountCheck)
 
 대여업체 [입항]
    │  POST /departures/{id}/arrival
@@ -146,7 +148,7 @@ GET /yachts/{yacht_id} → yacht_history()   app/main.py
 | `app/auth.py` | HTTP Basic 인증 | `load_basic_auth`, `is_authorized` |
 | `app/index.html` | 대여업체 현장 앱 (요트 선택 → 안전 체크 → 기록 확인·QR), 업체·관리자 계정 | `app.js` |
 | `app/admin.html` | 마리나 관리자 사이트 (요트 목록 → 요트별 토큰·서류·출항 기록), 관리자 계정만 | `admin.js` |
-| `app/board.html` | 승객 승선 신고 (로그인 없음, 점검 화면의 QR 로 열기) | `board.js` |
+| `app/board.html` | 승객이 일행 인원 남기기 (로그인 없음, 요트에 붙은 QR 로 열기) | `board.js` |
 | `app/check.html` | 공개 조회 (로그인 없음, 선박번호·확인 링크로 찾기) | `check.js` |
 | `app/verify.html` | 공개 확인 페이지 (로그인 없음, 브라우저가 해시 계산·체인 조회) | `verify.js`, `domain/verdict.js` |
 | `chain/__init__.py` | app ↔ chain 입구 | `create_yacht_token`, `record_capacity`, `record_hash`, `service_wallet_address`, `read_recorded_hash` |

@@ -201,7 +201,7 @@ class YachtTokenTests(unittest.TestCase):
         node = FakeNode()
         payer = Keypair()
 
-        mint, signature = solana_token.mint_yacht_token("yacht-1", rpc=node.rpc(), payer=payer)
+        mint, signature = solana_token.mint_yacht_token("a" * 32, 200, "ab" * 32, rpc=node.rpc(), payer=payer)
 
         self.assertEqual(signature, SIGNATURE)
         tx = Transaction.from_bytes(base64.b64decode(node.sent[0]))
@@ -222,7 +222,8 @@ class YachtTokenTests(unittest.TestCase):
         self.assertEqual(data[1][:2], bytes([20, 0]))  # decimals 0
         self.assertEqual(data[3], bytes([7]) + (1).to_bytes(8, "little"))  # supply 1
         self.assertEqual(data[4], bytes([6, 0, 0]))  # mint authority removed
-        self.assertEqual(data[5].decode(), "ahoy:v1:yacht:yacht-1")
+        self.assertEqual(data[5].decode(), f"ahoy:v1:yacht:{'a' * 32}:capacity:200:{'ab' * 32}")
+        self.assertLessEqual(len(bytes(tx)), 1232)  # Solana 거래 하나의 최대 크기
 
 
 class CreateYachtTokenTests(unittest.TestCase):
@@ -242,22 +243,23 @@ class CreateYachtTokenTests(unittest.TestCase):
 
     def test_without_wallet_returns_none(self):
         """지갑 파일이 없으면 발행하지 않고 ``None`` 입니다."""
-        self.assertIsNone(chain.create_yacht_token("yacht-1"))
+        self.assertIsNone(chain.create_yacht_token("yacht-1", 10, "ab" * 32))
 
     def test_with_wallet_returns_mint_address(self):
         """지갑이 있으면 트랜잭션 1건을 보내고 mint 주소를 돌려줍니다."""
         self.key_path.write_text(json.dumps(list(bytes(Keypair()))))
         node = FakeNode()
         with patch.object(solana_memo, "SolanaRpc", lambda url: node.rpc()):
-            mint = chain.create_yacht_token("yacht-1")
+            mint, signature = chain.create_yacht_token("yacht-1", 10, "ab" * 32)
         self.assertEqual(len(node.sent), 1)
         self.assertTrue(mint)
+        self.assertEqual(signature, SIGNATURE)
 
     def test_chain_failure_returns_none(self):
         """발행 중 네트워크 오류가 나도 예외 없이 ``None`` 입니다."""
         self.key_path.write_text(json.dumps(list(bytes(Keypair()))))
         with patch.object(solana_token, "mint_yacht_token", side_effect=httpx.ConnectError("down")):
-            self.assertIsNone(chain.create_yacht_token("yacht-1"))
+            self.assertIsNone(chain.create_yacht_token("yacht-1", 10, "ab" * 32))
 
 
 if __name__ == "__main__":

@@ -11,16 +11,12 @@
  *   - POST /yachts/{id}/departures     → 출항 체크리스트 저장 + record_hash() + tx_signature 반환
  *   - POST /departures/{id}/arrival    → 입항 기록
  *   - POST /departures/{id}/chain      → 공개 기록에 못 남긴 출항·입항 다시 보내기
- *   - GET  /yachts/{id}/boarding       → 다음 출항의 승선 신고 링크 토큰과 승객 이름
- *   - DELETE /yachts/{id}/boarding/{신고ID} → 타지 않는 승객 빼기
- *   - GET  /departures/{id}/boarding   → 그 출항의 승객 명단
- *   - /public/boarding/{token}         → 승객의 승선 신고 (로그인 없음, board.js 가 사용)
+ *   - /public/boarding/{token}         → 승객이 남기는 일행 인원 (로그인 없음, board.js 가 사용)
  *   - GET  /public/departures/{id}     → 공개 확인용 원본 (로그인 없음, verify.js 가 사용)
  */
 
 export async function requestJson(url, options = {}) {
   const response = await fetch(url, options);
-  if (response.status === 204) return null;
   const data = await response.json();
   if (!response.ok) {
     // 입력 형식 오류는 detail 이 문장이 아니라 목록으로 와요.
@@ -82,16 +78,4 @@ export async function recordArrival(departureId) {
 
 export async function resendToChain(departureId) {
   return requestJson(`/departures/${encodeURIComponent(departureId)}/chain`, { method: "POST" });
-}
-
-export async function getBoarding(yachtId) {
-  return requestJson(`/yachts/${encodeURIComponent(yachtId)}/boarding`);
-}
-
-export async function removeBoarding(yachtId, formId) {
-  return requestJson(`/yachts/${encodeURIComponent(yachtId)}/boarding/${encodeURIComponent(formId)}`, { method: "DELETE" });
-}
-
-export async function getDepartureBoarding(departureId) {
-  return requestJson(`/departures/${encodeURIComponent(departureId)}/boarding`);
 }

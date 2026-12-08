@@ -8,8 +8,8 @@ A yacht registry that records the history of one token per yacht.
 flowchart TD
     subgraph A["① 요트 등록 + 토큰 발행"]
         A1["POST /yachts<br/>register_yacht()<br/>app/main.py"] --> A2["yachts 테이블에 저장<br/>(SQLite)"]
-        A2 --> A3["create_yacht_token(yacht_id)<br/>chain/__init__.py"]
-        A3 --> A4["mint_yacht_token()<br/>chain/solana_token.py<br/>토큰 1개 발행 · 추가 발행 금지"]
+        A2 --> A3["create_yacht_token(yacht_id, 정원, hash)<br/>chain/__init__.py"]
+        A3 --> A4["mint_yacht_token()<br/>chain/solana_token.py<br/>토큰 1개 발행 · 추가 발행 금지<br/>Memo: 정원 + 등록 정보 지문"]
         A4 --> A5["mint 주소를 DB에 저장"]
     end
     subgraph B["② 서류 업로드 + 해시 기록"]
@@ -42,7 +42,7 @@ Two accounts, one `username:password` line per file:
 | `basic-auth.txt` (required) | Marina admin | everything, including `/admin`, yacht registration and document upload |
 | `operator-auth.txt` (optional) | Rental company staff | field app `/` and departure checks; `/admin` asks for the admin login, yacht registration and uploads return 403 |
 
-Anyone can use `/check` (look up by vessel number or verify link) and `/verify/{id}` without logging in.
+Anyone can use `/check` (look up by vessel number or verify link) and `/verify/{id}` without logging in. Passengers open `/board/{token}` from the QR on the yacht page in `/admin`, meant to be printed and fixed to the yacht, and record how many people are in their party. If passengers report more people than the company did, the record shows that the headcount needs checking.
 
 ## API
 
@@ -54,7 +54,7 @@ curl -X POST http://localhost:8000/yachts \
   -d '{"name":"Sea Star","vessel_number":"BC-204","owner_name":"Example Owner","capacity":10}'
 ```
 
-`capacity` is the maximum number of people on board, crew included (1-200). It is also written on chain as a readable memo, `ahoy:v1:capacity:<yacht_id>:10`. A vessel number that is already registered returns 409.
+`capacity` is the maximum number of people on board, crew included (1-200). The transaction that mints the yacht token also records it in a readable memo with the hash of the registration data, `ahoy:v1:yacht:<yacht_id>:capacity:10:<sha256>`. A vessel number that is already registered returns 409.
 
 Upload a document (the kind must be `등록증`, `정비`, or `보험`; maximum size 10 MiB):
 
@@ -74,9 +74,9 @@ Other writes:
 | Request | Who | What |
 |---|---|---|
 | `PATCH /yachts/{id}` with `{"capacity":10}` | admin | set or change the capacity and write it on chain; saving the same number sends it again |
-| `POST /public/boarding/{token}` | passengers, no login | submit a boarding form from the QR on the departure check screen; the link closes at departure |
-| `DELETE /yachts/{id}/boarding/{form_id}` | admin, operator | remove a passenger who is not boarding |
-| `POST /yachts/{id}/departures` | admin, operator | save a departure check; rejected if over capacity, without a capacity, already at sea, or if `passenger_count` is not boarding forms + `crew_count` |
+| `POST /public/boarding/{token}` with `{"people":3}` | passengers, no login | record how many people are in their party, from the QR on the yacht; once per browser and departure, only while at sea |
+| `DELETE /public/boarding/{token}` | same browser | cancel that headcount; the cancellation is kept as another record |
+| `POST /yachts/{id}/departures` | admin, operator | save a departure check; rejected if over capacity, without a capacity, or already at sea. `passenger_count` includes `crew_count` |
 | `POST /departures/{id}/arrival` | admin, operator | record the arrival, once per departure |
 | `POST /departures/{id}/chain` | admin, operator | resend a departure or arrival hash that did not reach Solana |
 
@@ -99,7 +99,7 @@ node --test tests/verdict.test.mjs
 - SQLite database: `/home/to/ahoy-data/app.db` (mounted at `/data/app.db`)
 - Uploaded files: `/home/to/ahoy-data/uploads/` (mounted at `/data/uploads/`)
 - `/home/to/ahoy-secrets` is mounted read-only at `/secrets`; the application does not expose this directory.
-- Passenger boarding forms (name, birth date, phone) are personal data in `app.db`. They are never public or on chain, and are deleted after three months; backups of the file are not cleaned.
+- Passengers leave only a headcount. No names or phone numbers are collected.
 
 ## Structure
 

@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <meta name="description" content="요트에 타기 전에 승선 신고를 해 주세요.">
-  <title>승선 신고 | Ahoy Marina</title>
+  <meta name="description" content="이 요트에 우리 일행이 몇 명 탔는지 직접 남겨 주세요.">
+  <title>승선 인원 남기기 Ahoy Marina</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hedvig+Letters+Serif:opsz@12..24&family=Noto+Serif+KR:wght@600&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
@@ -14,34 +14,15 @@
 <body class="site-public">
   <header class="masthead proof">
     <div class="bar">
-      <p class="wordmark"><strong>Ahoy Marina</strong><span>승선 신고</span></p>
+      <p class="wordmark"><strong>Ahoy Marina</strong><span>승선 인원 남기기</span></p>
     </div>
   </header>
 
   <main class="page">
-    <div class="screen-title"><h1 id="yacht-name">요트를 확인하는 중이에요</h1><p id="guide"></p></div>
+    <div class="screen-title"><h1 id="yacht-name">요트를 확인하는 중이에요</h1><p id="vessel"></p></div>
     <p id="status" class="status-banner" role="status" aria-live="polite"></p>
-    <form id="board-form" class="stack form-narrow" hidden>
-      <label class="field">이름
-        <input name="name" type="text" maxlength="50" required autocomplete="name">
-      </label>
-      <label class="field">생년월일
-        <input name="birth_date" type="date" required autocomplete="bday">
-      </label>
-      <label class="field">연락처
-        <input name="phone" type="tel" maxlength="30" required autocomplete="tel" placeholder="010-1234-5678">
-      </label>
-      <label class="consent">
-        <input class="checkbox" name="agreed" type="checkbox" required>
-        <span>개인정보 수집에 동의해요
-          <small>승선 인원 확인과 사고 때 연락에 이름, 생년월일, 연락처를 쓰고 석 달이 지나면 지워요. 동의하지 않아도 되지만, 그러면 여기서 신고할 수 없으니 직원에게 말해 주세요.</small>
-        </span>
-      </label>
-      <button class="btn btn-primary btn-wide" type="submit">승선 신고하기</button>
-      <p class="muted">대여업체와 마리나만 볼 수 있어요. 공개 기록에는 인원수만 남아요.</p>
-    </form>
-    <button id="next-person" class="btn btn-wide" type="button" hidden>다른 사람도 신고하기</button>
-    <noscript><p class="status-banner">승선 신고를 하려면 JavaScript를 켜 주세요.</p></noscript>
+    <div id="content" class="passenger"></div>
+    <noscript><p class="status-banner">인원을 남기려면 JavaScript를 켜 주세요.</p></noscript>
   </main>
 
   <script type="module" src="/assets/js/board.js"></script>

@@ -4,11 +4,12 @@
  *   #/new                      요트 등록
  *   #/yachts/{id}              요트 상세 (토큰·서류 목록·출항 기록)
  *   #/yachts/{id}/documents    서류 올리기
- *   #/yachts/{id}/chain        체인 기록 (정원·서류·출항의 원본과 체인 값 비교)
+ *   #/yachts/{id}/chain        체인 기록 (등록·정원·서류·출항·승객 인원의 원본과 체인 값 비교)
  */
 
 import { getYachtHistory, listYachts, registerYacht, setCapacity, uploadDocument } from "./api/client.js";
 import { explorerTxUrl, shortHash } from "./domain/canonical.js";
+import { needsHeadcountCheck } from "./domain/verdict.js";
 import { renderChainLog } from "./views/chainLog.js";
 import { el, formatDateTime, recordBadge } from "./views/dom.js";
 
@@ -44,7 +45,9 @@ async function renderList() {
     const open = el("a", "btn btn-small", "정원·서류 관리");
     open.href = `#/yachts/${encodeURIComponent(yacht.id)}`;
     open.setAttribute("aria-label", `${yacht.name} 정원·서류 관리`);
-    const name = el("th", "", [el("strong", "", yacht.name), el("small", "", yacht.vessel_number)]);
+    const name = el("th", "", [
+      el("strong", "", yacht.name), el("small", "", yacht.vessel_number), ...headcountFlag(yacht.latest_departure),
+    ]);
     name.scope = "row";
     const capacity = el("td", yacht.capacity ? "figure" : "figure is-missing", yacht.capacity ? `${yacht.capacity}명` : "입력 필요");
     capacity.dataset.label = "정원"; // 좁은 화면에서는 표 머리글이 없어서 이름표를 붙여요 (main.css 의 data-label)
@@ -67,6 +70,11 @@ async function renderList() {
   wrap.setAttribute("role", "region");
   wrap.setAttribute("aria-label", "등록된 요트");
   tableEl.replaceChildren(wrap);
+}
+
+/** 승객이 남긴 인원이 업체 기록보다 많은 출항에 붙이는 표시 */
+function headcountFlag(dep) {
+  return dep && needsHeadcountCheck(dep, dep.reported_people) ? [el("span", "is-missing headcount-flag", "인원 확인 필요")] : [];
 }
 
 function departureNote(dep) {
@@ -97,9 +105,16 @@ async function renderDetail(yachtId) {
 
   renderCapacity(yacht);
 
+  const board = `/board/${yacht.boarding_token}`;
+  document.getElementById("passenger-qr").src = `${board}/qr.svg`;
+  document.getElementById("passenger-qr-file").href = `${board}/qr.svg`;
+  document.getElementById("passenger-page").href = board;
+
   document.getElementById("detail-token").replaceChildren(...(yacht.mint_address
     ? [
-      el("p", "", [el("strong", "badge-ok", "토큰 발행됨"), "이 요트 몫으로 1개만 발행했어요. 토큰에는 요트 ID만 있고 이름은 없어요."]),
+      el("p", "", [el("strong", "badge-ok", "토큰 발행됨"), yacht.registration_json
+        ? "이 요트 몫으로 1개만 발행했고, 정원과 등록 정보의 지문을 함께 남겼어요. 이름과 선주는 올라가지 않아요."
+        : "이 요트 몫으로 1개만 발행했어요. 토큰에는 요트 ID만 있고 이름은 없어요."]),
       externalLink("Solana 탐색기에서 토큰 보기", `https://explorer.solana.com/address/${encodeURIComponent(yacht.mint_address)}?cluster=devnet`),
     ]
     : [el("p", "", [el("strong", "badge-warn", "토큰 미발행"), "등록할 때 체인 발행에 실패했어요. 지갑과 네트워크 설정을 확인해 주세요."])]));
@@ -129,7 +144,7 @@ async function renderDetail(yachtId) {
       const link = externalLink("", `/verify/${encodeURIComponent(dep.id)}`);
       link.append(
         el("strong", "", formatDateTime(dep.created_at)),
-        el("span", "", departureNote(dep)),
+        el("span", "", [departureNote(dep), ...headcountFlag(dep)]),
         recordBadge(dep.tx_signature),
       );
       return el("li", "", [link]);

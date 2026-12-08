@@ -10,7 +10,8 @@
 import { readChain } from "./api/solana.js";
 import { explorerTxUrl, sha256Hex } from "./domain/canonical.js";
 import { judge, parseMemo } from "./domain/verdict.js";
-import { el, formatDateTime, hashCode } from "./views/dom.js";
+import { chainEntry, passengerEntry } from "./views/chainLog.js";
+import { el, formatDateTime, hashCode, headcountFacts, headcountWarning } from "./views/dom.js";
 
 const CHECK_LABELS = {
   manifest_checked: "승선신고서 확인",
@@ -83,9 +84,9 @@ async function main() {
   const checks = el("ul", "check-summary", keys.map((key) =>
     el("li", record.checks[key] ? "" : "is-missing", [CHECK_LABELS[key] || key, el("span", "", record.checks[key] ? "완료" : "미완료")])
   ));
-  const facts = [fact("승선 인원", record.capacity ? `${record.passenger_count}명 / 정원 ${record.capacity}명` : `${record.passenger_count}명`)];
-  // 신고 수가 생기기 전의 기록에는 구성이 없어요.
-  if (record.schema === "ahoy:departure:v3") facts.push(fact("구성", `승객 신고 ${record.boarding_forms}명, 선원 ${record.crew_count}명`));
+  const counts = original.passenger_counts;
+  const reported = counts.reduce((sum, count) => sum + JSON.parse(count.canonical_json).people, 0);
+  const facts = headcountFacts(record, reported);
   if (arrival) facts.push(fact("입항", formatDateTime(arrival.arrived_at)));
   else if (record.capacity) facts.push(fact("입항", "아직 기록 없음"));
 
@@ -100,7 +101,7 @@ async function main() {
   sheet.querySelector("time").dateTime = record.created_at;
   const verdictEl = el("div", "verdict pending", "공개 기록과 맞대어 보는 중이에요");
   const section = el("section", "verify-box", [el("h2", "", "나중에 바꾸거나 만들지 않았나요?"), verdictEl]);
-  recordEl.replaceChildren(sheet, section);
+  recordEl.replaceChildren(sheet, ...headcountWarning(record, reported), section);
 
   const [departed, arrived] = await Promise.all([
     verifyRecord(original.canonical_json, original.tx_signature, record.created_at, original.service_wallet),
@@ -129,6 +130,13 @@ async function main() {
     evidence("출항 기록", departed),
   ]);
   if (arrived) details.append(evidence("입항 기록", arrived));
+  if (counts.length) {
+    details.append(
+      el("h3", "", "승객이 남긴 기록"),
+      el("p", "", "승객이 요트의 QR로 직접 남긴 인원이에요. 대여업체는 고치거나 지울 수 없어요."),
+      el("div", "chain-log", counts.map((count) => chainEntry(record.yacht_id, passengerEntry(count))))
+    );
+  }
   const onChain = parseMemo(departed.chain?.memo);
   if (onChain?.hash === departed.hash) details.append(tamperDemo(record, onChain.hash));
   details.append(el("h3", "", "원본 데이터"), el("pre", "", original.canonical_json));
