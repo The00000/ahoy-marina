@@ -1,29 +1,28 @@
 # chain/
 
-All on-chain code lives here. `app/` only calls `create_yacht_token`, `record_capacity`, `record_hash` and `service_wallet_address`.
+Solana와 주고받는 코드는 모두 여기에 있습니다. `app/`은 `create_yacht_token`, `record_capacity`, `record_hash`, `service_wallet_address`만 부릅니다.
 
-```
-register → chain.create_yacht_token → SPL token (supply 1, decimals 0) → mint address (stored in DB)
-document, departure, arrival, passenger headcount → app: SHA-256 of the record → chain.record_hash → Memo tx on Solana devnet → signature (stored in DB)
-public verify page → chain.service_wallet_address → wallet public key (compared with the transaction signer)
-```
+## 무엇을 남기나
 
-- Yacht token: one transaction creates the mint, mints 1 to the service wallet, removes the mint authority (supply stays 1) and adds memo `ahoy:v1:yacht:<yacht_id>:capacity:<number>:<sha256 of the registration data>`. Linking document hashes to the mint comes later.
+| 언제 | Solana에 남는 것 |
+|---|---|
+| 요트 등록 | 토큰 1개 발행(추가 발행 불가). Memo `ahoy:v1:yacht:<yacht_id>:capacity:<정원>:<등록 지문>` |
+| 서류, 출항, 입항, 승객 인원 | Memo `ahoy:v1:<yacht_id>:<sha256>` |
+| 정원 변경 | Memo `ahoy:v1:capacity:<yacht_id>:<정원>` |
 
-- Program: SPL Memo (`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`); memo text `ahoy:v1:<yacht_id>:<sha256>`, or `ahoy:v1:capacity:<yacht_id>:<number>` when a capacity is changed later
-- Network: devnet only (`AHOY_SOLANA_RPC_URL` must contain `devnet` or be local)
-- Wallet: `/secrets/solana-devnet.json` (override with `AHOY_SOLANA_KEYPAIR`). Never printed or logged.
-- No wallet or chain error → `record_hash` returns `None` and uploads and departures keep working. Departures and arrivals can be resent with `POST /departures/{id}/chain`.
+- 네트워크는 devnet만 씁니다. `AHOY_SOLANA_RPC_URL`에는 `devnet`이 들어가거나 로컬 주소여야 합니다.
+- 지갑은 `/secrets/solana-devnet.json`입니다(`AHOY_SOLANA_KEYPAIR`로 변경 가능). 키는 출력하거나 로그에 남기지 않습니다.
+- 지갑이 없거나 체인 오류가 나도 DB 저장은 됩니다. 보내지 못한 출항·입항 기록은 `POST /departures/{id}/chain`으로 다시 보냅니다.
 
-## First run on the server
+## 서버 첫 설정
 
 ```bash
-# 1. create the wallet (prints only the public key)
+# 1. 지갑 만들기 (공개키만 출력)
 docker compose run --rm -v /home/to/ahoy-secrets:/out ahoy-marina python -m chain.keygen /out/solana-devnet.json
-# 2. fund the printed wallet at https://faucet.solana.com (Devnet), then start the app
+# 2. 출력된 주소에 https://faucet.solana.com (Devnet)에서 SOL을 받고 실행
 docker compose up -d
-# 3. end-to-end check: yacht token, document, departure and arrival memos, public re-hash (PASS/FAIL per step)
+# 3. 전체 점검 (단계마다 PASS/FAIL)
 docker compose exec ahoy-marina python -m chain.devnet_check
 ```
 
-Each run leaves a new yacht named `점검용-devnet` (vessel number `CHECK-<time>`) and its records in the DB and on devnet.
+3번을 실행하면 `점검용-devnet` 요트와 그 기록이 실제 DB와 devnet에 남습니다. 운영 중인 서버에서는 실행하지 마세요.

@@ -42,7 +42,7 @@ Ahoy Marina는 FastAPI 서버, SQLite 데이터베이스, 서버의 업로드 �
 | 공개 QR 기준 주소 | `AHOY_PUBLIC_URL`. 미설정 시 요청에서 생성한 주소 사용 |
 | 위변조 시연 | `AHOY_DEMO=1`일 때만 켜짐. 현재 Compose 파일에서 켜 둠 |
 
-DB 파일은 생성 후 권한 `0600`으로 설정하고 업로드 디렉터리는 생성 시 `0700`, 서류 파일은 `0600`을 요청한다. 계정 파일에는 각각 `아이디:비밀번호` 한 줄을 사용한다. 계정과 역할은 DB에 저장하지 않는다. Compose의 실제 마운트는 [docker-compose.yml](../docker-compose.yml), 기본 경로는 [app/main.py](../app/main.py), 지갑과 RPC 설정은 [chain/solana_memo.py](../chain/solana_memo.py)에 정의돼 있다.
+DB 파일은 생성 후 권한 `0600`으로 설정하고 업로드 디렉터리는 생성 시 `0700`, 서류 파일은 `0600`을 요청한다. 계정 파일에는 `아이디:비밀번호`를 한 줄에 한 계정씩 쓴다. 줄을 더하면 같은 권한의 계정이 하나 더 생긴다(예: 심사용 관리자 계정). 계정과 역할은 DB에 저장하지 않는다. Compose의 실제 마운트는 [docker-compose.yml](../docker-compose.yml), 기본 경로는 [app/main.py](../app/main.py), 지갑과 RPC 설정은 [chain/solana_memo.py](../chain/solana_memo.py)에 정의돼 있다.
 
 서버 RPC 주소 검사는 URL에 `devnet`, `localhost`, `127.0.0.1` 중 하나가 들어 있는지 확인하는 문자열 검사다. 공개 검증 브라우저는 별도로 `https://api.devnet.solana.com`을 고정 사용한다. QR 기준 주소는 현재 Compose 파일에 설정돼 있다.
 

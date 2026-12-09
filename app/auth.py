@@ -8,32 +8,40 @@ from base64 import b64decode
 from pathlib import Path
 
 
-def load_basic_auth(auth_file: Path) -> tuple[str, str]:
-    """로그인 정보 파일("아이디:비밀번호" 한 줄)을 읽습니다.
+def load_basic_auth(auth_file: Path) -> list[tuple[str, str]]:
+    """로그인 정보 파일("아이디:비밀번호", 한 줄에 한 계정)을 읽습니다.
 
     ``create_app`` 의 lifespan 에서 호출합니다. 설정이 잘못됐으면 인증 없이 뜨는 대신
-    서버 시작 자체를 실패시킵니다.
+    서버 시작 자체를 실패시킵니다. 여러 줄이면 모두 같은 권한의 계정입니다 (예: 심사용 계정 추가).
 
     Args:
         auth_file: 로그인 정보 파일 경로.
 
     Returns:
-        ``(아이디, 비밀번호)`` 튜플. 첫 번째 ``:`` 에서만 나누므로 비밀번호에는
-        ``:`` 가 들어가도 됩니다.
+        ``(아이디, 비밀번호)`` 튜플 목록. 첫 번째 ``:`` 에서만 나누므로 비밀번호에는
+        ``:`` 가 들어가도 됩니다. 빈 줄은 건너뜁니다.
 
     Raises:
-        RuntimeError: 파일을 읽을 수 없거나 형식이 틀린 경우.
+        RuntimeError: 파일을 읽을 수 없거나, 계정이 없거나, 형식이 틀린 줄이 있는 경우.
     """
     try:
-        credentials = auth_file.read_text(encoding="utf-8").rstrip("\r\n")
+        lines = auth_file.read_text(encoding="utf-8").splitlines()
     except OSError as exc:
         raise RuntimeError(f"Required Basic Auth credentials file is unavailable: {auth_file}") from exc
-    if ":" not in credentials:
-        raise RuntimeError("Basic Auth credentials file must contain username:password on one line")
-    username, password = credentials.split(":", 1)
-    if not username or not password or "\n" in credentials or "\r" in credentials:
-        raise RuntimeError("Basic Auth credentials file contains invalid credentials")
-    return username, password
+    accounts = []
+    for line in filter(None, (line.rstrip("\r") for line in lines)):
+        username, _, password = line.partition(":")
+        if not username or not password:
+            raise RuntimeError("Basic Auth credentials file must contain username:password on each line")
+        accounts.append((username, password))
+    if not accounts:
+        raise RuntimeError("Basic Auth credentials file contains no credentials")
+    return accounts
+
+
+def find_account(authorization: str, accounts: list[tuple[str, str]] | None) -> str | None:
+    """``Authorization`` 헤더와 맞는 계정의 아이디를 돌려줍니다. 맞는 계정이 없으면 ``None`` 입니다."""
+    return next((username for username, password in accounts or [] if is_authorized(authorization, username, password)), None)
 
 
 def is_authorized(authorization: str, username: str | None, password: str | None) -> bool:

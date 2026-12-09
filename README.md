@@ -1,92 +1,48 @@
 # Ahoy Marina
 
-A yacht registry that records the history of one token per yacht.
+요트 출항·입항과 승선 인원을 기록하고, 그 지문을 Solana devnet에 남기는 서비스입니다.
+DB 기록을 고치거나 지우면 체인 기록과 맞지 않아 드러납니다.
 
-## How it works
+## 하는 일
 
-```mermaid
-flowchart TD
-    subgraph A["① 요트 등록 + 토큰 발행"]
-        A1["POST /yachts<br/>register_yacht()<br/>app/main.py"] --> A2["yachts 테이블에 저장<br/>(SQLite)"]
-        A2 --> A3["create_yacht_token(yacht_id, 정원, hash)<br/>chain/__init__.py"]
-        A3 --> A4["mint_yacht_token()<br/>chain/solana_token.py<br/>토큰 1개 발행 · 추가 발행 금지<br/>Memo: 정원 + 등록 정보 지문"]
-        A4 --> A5["mint 주소를 DB에 저장"]
-    end
-    subgraph B["② 서류 업로드 + 해시 기록"]
-        B1["POST /yachts/{id}/documents<br/>upload_document()<br/>app/main.py"] --> B2["파일 지문 + 기록 지문 계산<br/>(SHA-256)"]
-        B2 --> B3["파일 저장 + documents 테이블"]
-        B3 --> B4["record_hash(yacht_id, hash)<br/>chain/__init__.py"]
-        B4 --> B5["send_memo()<br/>chain/solana_memo.py<br/>Memo: ahoy:v1:yacht_id:기록 지문"]
-    end
-    A5 --> B1
-    A4 -. 트랜잭션 .-> SOL{{"Solana devnet"}}
-    B5 -. 트랜잭션 .-> SOL
-    KEY["/secrets/solana-devnet.json<br/>지갑 키 (읽기 전용)"] -. 서명 .-> A4
-    KEY -. 서명 .-> B5
-```
+| 누가 | 화면 | 하는 일 |
+|---|---|---|
+| 마리나 관리자 | `/admin` | 요트 등록(요트마다 토큰 1개 발행), 서류 등록, 위변조 확인 |
+| 대여업체 | `/` | 출항·입항 기록 |
+| 승객 | `/board/{token}` | 요트에 붙은 QR로 승선 인원 신고. 이름과 연락처는 받지 않음 |
+| 누구나 | `/check`, `/verify/{id}` | 선박번호로 기록 조회와 검증. 로그인 없음 |
 
-Step-by-step diagrams, a file map and a short Solana glossary (in Korean): [docs/FLOW.md](docs/FLOW.md).
+기록을 저장할 때마다 SHA-256 지문을 Solana Memo로 남깁니다. 위변조 확인 화면은 브라우저에서 DB와 체인을 직접 비교해 바뀐 기록과 지워진 기록을 찾습니다.
 
-## Run locally
+## 실행
 
 ```bash
 docker compose up -d
 ```
 
-Open <http://localhost:8000> and authenticate with the `username:password` stored in `/home/to/ahoy-secrets/basic-auth.txt`. The service binds to loopback only and requires HTTP Basic authentication on every route. The credentials file is mounted read-only at `/secrets/basic-auth.txt`; startup fails if it is missing or invalid. Never commit or print the credentials.
+<http://localhost:8000>에서 열립니다. 외부에는 직접 열리지 않습니다(127.0.0.1).
 
-Two accounts, one `username:password` line per file:
+`/home/to/ahoy-secrets/`에 아래 파일이 필요합니다. 컨테이너에는 읽기 전용으로 연결되며, 커밋하거나 출력하지 않습니다.
 
-| File (in `/home/to/ahoy-secrets/`) | Who | Can use |
-|---|---|---|
-| `basic-auth.txt` (required) | Marina admin | everything, including `/admin`, yacht registration and document upload |
-| `operator-auth.txt` (optional) | Rental company staff | field app `/` and departure checks; `/admin` asks for the admin login, yacht registration and uploads return 403 |
+| 파일 | 내용 |
+|---|---|
+| `basic-auth.txt` (필수) | 관리자 계정. 한 줄에 `아이디:비밀번호` 하나, 모든 줄이 같은 권한 |
+| `operator-auth.txt` (선택) | 대여업체 계정. 업체 화면만 사용 |
+| `solana-devnet.json` | devnet 지갑. [chain/README.md](chain/README.md) 참고 |
 
-Anyone can use `/check` (look up by vessel number or verify link) and `/verify/{id}` without logging in. Passengers open `/board/{token}` from the QR on the yacht page in `/admin`, meant to be printed and fixed to the yacht, and record how many people are in their party. If passengers report more people than the company did, the record shows that the headcount needs checking.
+데이터는 `/home/to/ahoy-data/`의 `app.db`(DB)와 `uploads/`(서류)에 저장됩니다. 업데이트 전에는 이 폴더를 백업하세요. 새 테이블과 열은 시작할 때 자동으로 추가됩니다.
 
-## API
+## 위변조 시연
 
-Register a yacht:
+`docker-compose.yml`에 `AHOY_DEMO: "1"`이 있으면 관리자 화면에 DB 수정 메뉴가 생깁니다.
 
-```bash
-curl -X POST http://localhost:8000/yachts \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"Sea Star","vessel_number":"BC-204","owner_name":"Example Owner","capacity":10}'
-```
+1. DB 수정에서 승선 인원을 바꾸거나 기록을 지웁니다. Solana에는 알리지 않습니다.
+2. 위변조 확인에서 위변조 검증하기를 누르면 바뀐 기록과 지워진 기록이 표시됩니다.
+3. DB 수정의 원래대로 되돌리기로 복구합니다.
 
-`capacity` is the maximum number of people on board, crew included (1-200). The transaction that mints the yacht token also records it in a readable memo with the hash of the registration data, `ahoy:v1:yacht:<yacht_id>:capacity:10:<sha256>`. A vessel number that is already registered returns 409.
+시연이 끝나면 기록을 되돌린 뒤 `AHOY_DEMO`를 지우세요.
 
-Upload a document (the kind must be `등록증`, `정비`, or `보험`; maximum size 10 MiB):
-
-```bash
-curl -X POST http://localhost:8000/yachts/YACHT_ID/documents \
-  -F 'kind=등록증' -F 'file=@registration.pdf'
-```
-
-Read the yacht record and document hashes/timestamps:
-
-```bash
-curl http://localhost:8000/yachts/YACHT_ID
-```
-
-Other writes:
-
-| Request | Who | What |
-|---|---|---|
-| `PATCH /yachts/{id}` with `{"capacity":10}` | admin | set or change the capacity and write it on chain; saving the same number sends it again |
-| `POST /public/boarding/{token}` with `{"people":3}` | passengers, no login | record how many people are in their party, from the QR on the yacht; once per browser and departure, only while at sea |
-| `DELETE /public/boarding/{token}` | same browser | cancel that headcount; the cancellation is kept as another record |
-| `POST /yachts/{id}/departures` | admin, operator | save a departure check; rejected if over capacity, without a capacity, or already at sea. `passenger_count` includes `crew_count` |
-| `POST /departures/{id}/arrival` | admin, operator | record the arrival, once per departure |
-| `POST /departures/{id}/chain` | admin, operator | resend a departure or arrival hash that did not reach Solana |
-
-Table columns, record formats and verification rules (in Korean): [docs/DATABASE_AND_BLOCKCHAIN.md](docs/DATABASE_AND_BLOCKCHAIN.md).
-
-## Upgrading an existing server
-
-Back up `/home/to/ahoy-data/app.db` first. New tables and columns are added at startup and existing rows keep their values. Yachts registered before capacities existed cannot depart until an admin enters the capacity on the yacht page in `/admin`. Capacities saved before they were written on chain go on chain when an admin presses save there.
-
-## Tests
+## 테스트
 
 ```bash
 python3 -m pip install -r requirements-test.txt
@@ -94,17 +50,16 @@ python3 -m unittest discover -s tests -v
 node --test tests/verdict.test.mjs
 ```
 
-## Storage
+## 폴더
 
-- SQLite database: `/home/to/ahoy-data/app.db` (mounted at `/data/app.db`)
-- Uploaded files: `/home/to/ahoy-data/uploads/` (mounted at `/data/uploads/`)
-- `/home/to/ahoy-secrets` is mounted read-only at `/secrets`; the application does not expose this directory.
-- Passengers leave only a headcount. No names or phone numbers are collected.
+- `app/` FastAPI 서버와 화면
+- `chain/` Solana 연동 (토큰 발행, Memo 기록)
+- `docs/` 문서
+- `tests/` 테스트
 
-## Structure
+## 문서
 
-- `app/` — FastAPI API and minimal browser UI
-- `chain/` — on-chain integration: mints one devnet token per yacht and records document, departure and arrival hashes with the Memo program (see `chain/README.md`)
-- `docs/FLOW.md` — step-by-step flow diagrams, file map and Solana glossary (Korean)
-- `tests/` — API and UI tests (`python3 -m unittest discover -s tests -v`)
-- `Dockerfile`, `docker-compose.yml` — container build and local-only runtime
+- [docs/FLOW.md](docs/FLOW.md) 동작 흐름과 Solana 용어
+- [docs/DATABASE_AND_BLOCKCHAIN.md](docs/DATABASE_AND_BLOCKCHAIN.md) 테이블, 기록 형식, 검증 규칙, API
+- [app/DESIGN.md](app/DESIGN.md) 화면 디자인
+- [chain/README.md](chain/README.md) Solana 연동과 서버 첫 설정

@@ -816,6 +816,16 @@ class BasicAuthTests(unittest.TestCase):
             self.assertEqual(client.get("/", auth=("선장", "비밀번호-1234")).status_code, 200)
             self.assertEqual(client.get("/", auth=("선장", "비밀번호-9999")).status_code, 401)
 
+    def test_extra_line_adds_admin_account(self):
+        """로그인 파일에 줄을 더하면 같은 권한의 관리자 계정이 하나 더 생기고, 기존 계정도 그대로 됩니다."""
+        self.secret_path.write_text("captain:correct-horse-battery-staple\njudge:ahoy-judge\n", encoding="utf-8")
+        with TestClient(create_app(data_dir=self.data_dir, auth_file=self.secret_path)) as client:
+            for username, password in (("captain", "correct-horse-battery-staple"), ("judge", "ahoy-judge")):
+                me = client.get("/me", auth=(username, password)).json()
+                self.assertEqual((me["username"], me["role"]), (username, "admin"))
+            self.assertEqual(client.get("/admin", auth=("judge", "ahoy-judge")).status_code, 200)
+            self.assertEqual(client.get("/", auth=("judge", "correct-horse-battery-staple")).status_code, 401)
+
     def test_missing_credentials_file_fails_app_startup(self):
         """로그인 파일이 없으면 앱이 시작하지 않습니다."""
         self.secret_path.unlink()

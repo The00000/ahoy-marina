@@ -239,10 +239,9 @@ def create_app(
         if public and public.match(request.url.path):
             return await call_next(request)
         authorization = request.headers.get("authorization", "")
-        operator = getattr(app.state, "operator_auth", None)
-        if auth.is_authorized(authorization, *getattr(app.state, "basic_auth", (None, None))):
+        if username := auth.find_account(authorization, getattr(app.state, "basic_auth", None)):
             request.state.role = "admin"
-        elif operator and auth.is_authorized(authorization, *operator):
+        elif username := auth.find_account(authorization, getattr(app.state, "operator_auth", None)):
             if request.url.path == "/admin":
                 # 푸터에서 관리자로 넘어온 경우: 403 으로 막지 않고 관리자 로그인 창을 띄워 계정을 바꾸게 해요.
                 return login_required()
@@ -251,6 +250,7 @@ def create_app(
             request.state.role = "operator"
         else:
             return login_required()
+        request.state.username = username
         return await call_next(request)
 
     @app.middleware("http")
@@ -422,8 +422,7 @@ def create_app(
     def me(request: Request) -> dict:
         """``GET /me`` : 로그인한 계정과 역할(``admin`` 관리자 / ``operator`` 대여업체), 위변조 시연을 쓸 수 있는지를 돌려줍니다."""
         role = request.state.role
-        account = app.state.basic_auth if role == "admin" else app.state.operator_auth
-        return {"username": account[0], "role": role, "demo": demo and role == "admin"}
+        return {"username": request.state.username, "role": role, "demo": demo and role == "admin"}
 
     @app.get("/yachts")
     def list_yachts_endpoint() -> list[dict]:
