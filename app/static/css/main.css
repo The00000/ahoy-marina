@@ -531,13 +531,25 @@ input::file-selector-button {
 .chain-entry-body > :is(.verdict, .compare) { width: 100%; margin: 0; }
 .chain-entry-body pre { margin: 0; font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* 체인에는 있는데 DB 에 없는 기록, 그리고 위변조 시연 */
-.missing:not(:empty) { display: grid; gap: var(--space-md); padding-block: var(--space-md); border-bottom: var(--rule-hair) solid var(--color-ink); }
-.missing-list { display: grid; gap: var(--space-lg); margin: 0; padding: 0; list-style: none; }
-.missing-list li { display: grid; gap: var(--space-xs); justify-items: start; }
-.missing-list strong { font-weight: 500; }
-:is(.chain-entry-body, .missing) > .verification-demo { width: 100%; margin: 0; justify-items: start; }
-:is(.chain-entry-body, .missing) > .verification-demo h3 { margin: 0; }
+/* 검증하기: 한 건씩 비교한 뒤 결과를 크게 */
+.check-start { width: 100%; min-height: 64px; margin-bottom: var(--space-md); font-size: var(--text-lg); }
+.check-result { margin-bottom: var(--space-lg); }
+.check-result:not(:empty) { display: grid; gap: var(--space-2xs); padding: var(--space-md); }
+.check-result h2 { font-size: var(--text-xl); }
+.check-result ul { margin: 0; padding-inline-start: 1.2em; }
+.badge-bad { color: var(--color-error); font-weight: 500; }
+.chain-entry.is-mismatch summary strong { color: var(--color-error); }
+
+/* DB 수정(위변조 시연): 열 이름을 그대로 보여 줘요 */
+.db-pick { max-width: 28rem; margin-bottom: var(--space-xl); }
+.db-editor { display: grid; gap: var(--space-xl); }
+.db-table h2 { margin-bottom: var(--space-sm); }
+.db-row { display: grid; gap: var(--space-md); padding-block: var(--space-md); border-top: var(--rule-hair) solid var(--color-ink); }
+.db-row.is-changed { padding-inline: var(--space-md); background: var(--color-error-soft); }
+.db-cells { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: var(--space-md); }
+.db-cell { display: grid; align-content: start; gap: var(--space-2xs); min-width: 0; overflow-wrap: anywhere; }
+.db-cell small { color: var(--color-muted); font-size: var(--text-sm); }
+:is(.db-note, .db-error) { color: var(--color-error); font-weight: 500; }
 .demo-actions { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
 
 /* 관리자 요트 상세 */

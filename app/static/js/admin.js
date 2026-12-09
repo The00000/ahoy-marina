@@ -6,20 +6,23 @@
  *   #/yachts/{id}/documents    서류 올리기
  *   #/chain                    위변조 확인할 요트 고르기
  *   #/yachts/{id}/chain        위변조 확인 (등록·정원·서류·출항·승객 인원의 원본과 체인 값 비교)
+ *   #/db/{id}                  DB 수정 (위변조 시연. 서버를 AHOY_DEMO=1 로 켰을 때만)
  */
 
-import { getYachtHistory, listYachts, registerYacht, setCapacity, uploadDocument } from "./api/client.js";
+import { getMe, getYachtHistory, listYachts, registerYacht, setCapacity, uploadDocument } from "./api/client.js";
 import { explorerTxUrl, shortHash } from "./domain/canonical.js";
 import { needsHeadcountCheck } from "./domain/verdict.js";
 import { renderChainLog } from "./views/chainLog.js";
+import { renderDbEditor } from "./views/dbEditor.js";
 import { el, formatDateTime, recordBadge } from "./views/dom.js";
 
 const statusEl = document.getElementById("status");
-const views = ["list-view", "new-view", "detail-view", "upload-view", "pick-view", "chain-view"].map((id) => document.getElementById(id));
+const views = ["list-view", "new-view", "detail-view", "upload-view", "pick-view", "chain-view", "db-view"].map((id) => document.getElementById(id));
 const tableEl = document.getElementById("yacht-table");
 const yachtForm = document.getElementById("yacht-form");
 const capacityForm = document.getElementById("capacity-form");
 const documentForm = document.getElementById("document-form");
+const dbSelect = document.getElementById("db-yacht");
 // 화면을 옮긴 뒤 보여 줄 안내. hashchange 가 이전 안내를 지우기 때문에 여기 잠시 맡겨 둬요.
 let nextStatus = ["", ""];
 
@@ -82,6 +85,22 @@ async function renderPick() {
       return el("li", "", [link]);
     })
     : [el("li", "muted", "아직 등록된 요트가 없어요.")]));
+}
+
+async function renderDb(yachtId) {
+  const editorEl = document.getElementById("db-editor");
+  const yachts = await listYachts();
+  dbSelect.replaceChildren(...yachts.map((yacht) => new Option(`${yacht.name} (${yacht.vessel_number})`, yacht.id)));
+  if (!yachts.length) {
+    editorEl.replaceChildren(el("p", "empty", "아직 등록된 요트가 없어요."));
+    return;
+  }
+  const current = yachtId || yachts[0].id;
+  dbSelect.value = current;
+  const yacht = await getYachtHistory(current);
+  if (parseHash().view !== "db-view" || dbSelect.value !== current) return;
+  if (!yacht.demo) throw new Error("이 서버는 DB 수정 시연을 꺼 두었어요.");
+  renderDbEditor(editorEl, yacht, () => renderDb(current));
 }
 
 /** 승객이 남긴 인원이 업체 기록보다 많은 출항에 붙이는 표시 */
@@ -165,6 +184,8 @@ async function renderDetail(yachtId) {
 }
 
 function parseHash() {
+  const [db, dbYacht = ""] = location.hash.match(/^#\/db(?:\/([^/]+))?$/) || [];
+  if (db) return { view: "db-view", yachtId: decodeURIComponent(dbYacht) };
   const [, yachtId, page = ""] = location.hash.match(/^#\/yachts\/([^/]+)(?:\/(documents|chain))?$/) || [];
   const view = { documents: "upload-view", chain: "chain-view" }[page] || "detail-view";
   if (yachtId) return { view, yachtId: decodeURIComponent(yachtId) };
@@ -174,7 +195,7 @@ function parseHash() {
 async function route() {
   const { view, yachtId } = parseHash();
   views.forEach((section) => { section.hidden = section.id !== view; });
-  const menu = { "new-view": "new", "pick-view": "chain", "chain-view": "chain" }[view] || "list";
+  const menu = { "new-view": "new", "pick-view": "chain", "chain-view": "chain", "db-view": "db" }[view] || "list";
   document.querySelectorAll(".gnb [data-route]").forEach((link) => {
     if (link.dataset.route === menu) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -188,6 +209,7 @@ async function route() {
     document.getElementById("upload-back").href = detail;
   }
   if (view === "pick-view") await renderPick();
+  if (view === "db-view") await renderDb(yachtId);
   if (view === "chain-view") {
     const yacht = await getYachtHistory(yachtId);
     document.getElementById("chain-name").textContent = `${yacht.name} 위변조 확인`;
@@ -249,6 +271,9 @@ onSubmit(documentForm, "올리는 중", async () => {
     : ["서류를 올렸어요.", "success"];
   location.hash = `#/yachts/${encodeURIComponent(yachtId)}`;
 });
+
+dbSelect.addEventListener("change", () => { location.hash = `#/db/${encodeURIComponent(dbSelect.value)}`; });
+getMe().then(({ demo }) => { document.getElementById("db-menu").hidden = !demo; }).catch(() => {});
 
 window.addEventListener("hashchange", () => {
   setStatus(...nextStatus);

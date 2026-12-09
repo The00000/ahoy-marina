@@ -11,7 +11,7 @@
  *   - POST /yachts/{id}/departures     → 출항 체크리스트 저장 + record_hash() + tx_signature 반환
  *   - POST /departures/{id}/arrival    → 입항 기록
  *   - POST /departures/{id}/chain      → 공개 기록에 못 남긴 출항·입항 다시 보내기
- *   - /demo/records/{id}               → 위변조 시연: PUT 숫자 바꾸기, DELETE 지우기, POST …/restore 되돌리기 (AHOY_DEMO=1, 관리자)
+ *   - /demo/records/{id}               → 위변조 시연: PUT 값 바꾸기, DELETE 지우기, POST …/restore 되돌리기 (AHOY_DEMO=1, 관리자)
  *   - /public/boarding/{token}         → 승객이 남기는 일행 인원 (로그인 없음, board.js 가 사용)
  *   - GET  /public/departures/{id}     → 공개 확인용 원본 (로그인 없음, verify.js 가 사용)
  */
@@ -24,6 +24,10 @@ export async function requestJson(url, options = {}) {
     throw new Error(typeof data.detail === "string" ? data.detail : `입력한 값을 확인해 주세요 (${response.status})`);
   }
   return data;
+}
+
+export async function getMe() {
+  return requestJson("/me");
 }
 
 export async function listYachts() {
@@ -83,11 +87,11 @@ export async function resendToChain(departureId) {
 
 const demoUrl = (recordId) => `/demo/records/${encodeURIComponent(recordId)}`;
 
-export async function demoChange(recordId, number) {
+export async function demoChange(recordId, values) {
   return requestJson(demoUrl(recordId), {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ number }),
+    body: JSON.stringify(values),
   });
 }
 

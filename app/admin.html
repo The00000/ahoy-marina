@@ -20,6 +20,7 @@
         <li><a href="#/" data-route="list">요트 목록</a></li>
         <li><a href="#/new" data-route="new">요트 등록</a></li>
         <li><a href="#/chain" data-route="chain">위변조 확인</a></li>
+        <li id="db-menu" hidden><a href="#/db" data-route="db">DB 수정</a></li>
       </ul>
     </nav>
   </header>
@@ -99,8 +100,16 @@
     <section id="chain-view" hidden>
       <a class="btn btn-ghost back-btn" href="#/chain">다른 요트 고르기</a>
       <div class="screen-title"><h1 id="chain-name"></h1><p id="chain-number"></p></div>
-      <p class="muted chain-guide">줄을 펼치면 DB에 저장된 원본과 Solana에 남은 값을 나란히 비교해요.</p>
-      <div id="chain-log" class="chain-log"></div>
+      <p class="muted chain-guide">DB에 저장된 기록을 Solana에 남은 값과 한 건씩 비교해요. 줄을 펼치면 두 값을 나란히 볼 수 있어요.</p>
+      <div id="chain-log"></div>
+    </section>
+
+    <section id="db-view" hidden>
+      <div class="screen-title"><h1>DB 수정</h1><p>시연용이에요. 누가 DB를 몰래 고친 것처럼 실제 값을 바꿔요. Solana에 남은 값은 바뀌지 않아요.</p></div>
+      <label class="field db-pick">요트
+        <select id="db-yacht"></select>
+      </label>
+      <div id="db-editor" class="db-editor"></div>
     </section>
 
     <section id="upload-view" hidden>

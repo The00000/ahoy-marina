@@ -586,58 +586,94 @@ def find_departure(data_dir: Path, departure_id: str) -> dict | None:
     return _departure_row_to_dict(row) if row else None
 
 
-def _with_number(original: str, key: str, number: int) -> str:
-    """원본 JSON 의 숫자 하나만 바꾼 문자열. 나머지는 글자 하나까지 그대로입니다."""
-    return json.dumps({**json.loads(original), key: number}, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+def _with_values(original: str, values: dict) -> str:
+    """원본 JSON 에서 ``values`` 만 바꾼 문자열. 나머지는 글자 하나까지 그대로입니다."""
+    record = json.loads(original)
+    if all(record.get(key) == value for key, value in values.items()):
+        return original
+    return json.dumps({**record, **values}, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
-def demo_tamper(data_dir: Path, record_id: str, number: int | None) -> str | None:
+def _demo_yacht(connection: sqlite3.Connection, yacht_id: str) -> dict | None:
+    """시연으로 바꿀 수 있는 요트의 지금 값. ``change_id`` 는 지금 정원을 남긴 이력 행입니다. 체인에 등록이 없으면 ``None``."""
+    row = connection.execute(
+        "SELECT y.name, y.owner_name, y.registration_json, c.capacity, c.id AS change_id, "
+        "c.id = (SELECT MIN(id) FROM capacity_changes WHERE yacht_id = y.id) AS at_registration "
+        "FROM yachts y JOIN capacity_changes c ON c.id = (SELECT MAX(id) FROM capacity_changes WHERE yacht_id = y.id) "
+        "WHERE y.id = ? AND y.registration_tx_signature IS NOT NULL",
+        (yacht_id,),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def _write_demo_yacht(connection: sqlite3.Connection, yacht_id: str, values: dict) -> None:
+    connection.execute(
+        "UPDATE yachts SET name = :name, owner_name = :owner_name, registration_json = :registration_json, "
+        # 그 뒤에 관리자가 정원을 새로 저장했으면 지금 정원은 그대로 둡니다.
+        "capacity = CASE WHEN (SELECT MAX(id) FROM capacity_changes WHERE yacht_id = :id) = :change_id THEN :capacity ELSE capacity END "
+        "WHERE id = :id",
+        {**values, "id": yacht_id},
+    )
+    connection.execute("UPDATE capacity_changes SET capacity = :capacity WHERE id = :change_id", values)
+
+
+def demo_tamper(data_dir: Path, record_id: str, changes: dict | None) -> str | None:
     """위변조 시연: DB 를 직접 만진 것처럼, 체인은 그대로 두고 DB 의 기록만 바꾸거나 지웁니다.
 
     Args:
-        record_id: 출항 ID(승선 인원을 바꾸거나 지움) 또는 요트 ID(등록 원본의 정원을 바꿈).
-        number: 새 숫자. ``None`` 이면 출항 기록을 입항, 승객 인원과 함께 지웁니다.
+        record_id: 출항 ID 또는 요트 ID.
+        changes: 출항은 ``{passenger_count}``, 요트는 ``{name, owner_name, capacity}`` 중 바꿀 값.
+            ``None`` 이면 출항 기록을 입항, 승객 인원과 함께 지웁니다.
 
     Returns:
-        성공하면 ``None``, 못 하면 화면에 보여 줄 이유. 원래 행은 ``demo_backups`` 에 남깁니다.
+        성공하면 ``None``, 못 하면 화면에 보여 줄 이유. 처음 바꾸기 전의 값은 ``demo_backups`` 에 남습니다.
     """
     with closing(connect(data_dir / "app.db")) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
-        if connection.execute("SELECT 1 FROM demo_backups WHERE record_id = ?", (record_id,)).fetchone():
-            return "이미 바꿔 둔 기록이에요. 먼저 되돌려 주세요."
+        saved = connection.execute("SELECT rows_json FROM demo_backups WHERE record_id = ? AND NOT deleted", (record_id,)).fetchone()
         departure = connection.execute(
             "SELECT * FROM departures WHERE id = ? AND tx_signature IS NOT NULL", (record_id,)
         ).fetchone()
-        yacht = connection.execute(
-            "SELECT id, registration_json FROM yachts WHERE id = ? AND registration_tx_signature IS NOT NULL", (record_id,)
-        ).fetchone()
-        if departure and number is None:
-            counts = connection.execute("SELECT * FROM passenger_counts WHERE departure_id = ? ORDER BY id", (record_id,))
-            backup = {"departure": dict(departure), "counts": [dict(count) for count in counts]}
-            connection.execute("DELETE FROM departures WHERE id = ?", (record_id,))
-        elif departure:
-            if number == departure["passenger_count"] or number < (departure["crew_count"] or 0):
-                return "지금과 다르고 선원 수보다 적지 않은 인원을 넣어 주세요."
-            backup = {"passenger_count": departure["passenger_count"], "canonical_json": departure["canonical_json"]}
-            # sha256 은 두어요. 시연 중에 남긴 입항과 승객 인원이 진짜 출항 기록에 이어져야 합니다.
-            connection.execute(
-                "UPDATE departures SET passenger_count = ?, canonical_json = ? WHERE id = ?",
-                (number, _with_number(departure["canonical_json"], "passenger_count", number), record_id),
-            )
-        elif yacht and number is not None:
-            if number == json.loads(yacht["registration_json"])["capacity"]:
-                return "지금과 다른 정원을 넣어 주세요."
-            backup = {"registration_json": yacht["registration_json"]}
-            connection.execute(
-                "UPDATE yachts SET registration_json = ? WHERE id = ?",
-                (_with_number(yacht["registration_json"], "capacity", number), record_id),
-            )
+        yacht = None if departure else _demo_yacht(connection, record_id)
+        if departure:
+            now = {key: departure[key] for key in ("passenger_count", "canonical_json")}
+            backup = json.loads(saved["rows_json"]) if saved else now
+            if changes is None:
+                counts = connection.execute("SELECT * FROM passenger_counts WHERE departure_id = ? ORDER BY id", (record_id,))
+                backup = {"departure": {**dict(departure), **backup}, "counts": [dict(count) for count in counts]}
+                connection.execute("DELETE FROM departures WHERE id = ?", (record_id,))
+            else:
+                people = changes.get("passenger_count", now["passenger_count"])
+                if people < (departure["crew_count"] or 0):
+                    return f"선원 {departure['crew_count']}명보다 적게는 바꿀 수 없어요."
+                after = {
+                    "passenger_count": people,
+                    "canonical_json": _with_values(backup["canonical_json"], {"passenger_count": people}),
+                }
+                # sha256 은 두어요. 시연 중에 남긴 입항과 승객 인원이 진짜 출항 기록에 이어져야 합니다.
+                connection.execute(
+                    "UPDATE departures SET passenger_count = ?, canonical_json = ? WHERE id = ?", (*after.values(), record_id)
+                )
+        elif yacht and changes is not None:
+            now = yacht
+            backup = {**now, **(json.loads(saved["rows_json"]) if saved else {})}
+            if backup["change_id"] != now["change_id"]:
+                return "시연 중에 정원을 새로 저장한 요트예요. 먼저 되돌려 주세요."
+            after = {**now, **{key: changes[key] for key in ("name", "owner_name", "capacity") if key in changes}}
+            # 등록한 뒤 정원을 바꿨다면 지금 정원은 등록 원본이 아니라 정원 이력에 있습니다.
+            original = ("name", "owner_name", "capacity") if now["at_registration"] else ("name", "owner_name")
+            after["registration_json"] = _with_values(backup["registration_json"], {key: after[key] for key in original})
+            _write_demo_yacht(connection, record_id, after)
         else:
-            return "체인에 올린 출항과 요트 등록만 시연할 수 있어요."
-        connection.execute(
-            "INSERT INTO demo_backups (record_id, yacht_id, deleted, rows_json) VALUES (?, ?, ?, ?)",
-            (record_id, departure["yacht_id"] if departure else record_id, number is None, json.dumps(backup)),
-        )
+            return "Solana에 남긴 출항과 요트 등록만 바꿀 수 있어요."
+        if changes is not None and after == now:
+            return "바뀐 값이 없어요. 다른 값을 넣어 주세요."
+        connection.execute("DELETE FROM demo_backups WHERE record_id = ?", (record_id,))
+        if changes is None or after != backup:  # 손으로 원래 값을 다시 넣었으면 되돌린 것과 같습니다.
+            connection.execute(
+                "INSERT INTO demo_backups (record_id, yacht_id, deleted, rows_json) VALUES (?, ?, ?, ?)",
+                (record_id, departure["yacht_id"] if departure else record_id, changes is None, json.dumps(backup)),
+            )
     return None
 
 
@@ -659,7 +695,7 @@ def demo_restore(data_dir: Path, record_id: str) -> str | None:
                     del count["id"]  # 지운 사이 다른 기록이 같은 번호를 썼을 수 있어 새로 받습니다.
                     insert(connection, "passenger_counts", count)
             elif "registration_json" in backup:
-                connection.execute("UPDATE yachts SET registration_json = ? WHERE id = ?", (backup["registration_json"], record_id))
+                _write_demo_yacht(connection, record_id, {**_demo_yacht(connection, record_id), **backup})
             else:
                 connection.execute(
                     "UPDATE departures SET passenger_count = ?, canonical_json = ? WHERE id = ?",

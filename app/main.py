@@ -134,10 +134,13 @@ class DepartureCreate(BaseModel):
     checks: dict[str, bool] = Field(min_length=1)
 
 
-class DemoNumber(BaseModel):
-    """위변조 시연(``PUT /demo/records/{id}``)에서 DB 에 몰래 넣을 숫자."""
+class DemoChange(BaseModel):
+    """위변조 시연(``PUT /demo/records/{id}``)에서 DB 에 몰래 넣을 값. 출항은 인원, 요트는 나머지 셋."""
 
-    number: int = Field(ge=1, le=200)
+    passenger_count: int = Field(default=1, ge=1, le=200)
+    name: str = Field(default="", min_length=1, max_length=200)
+    owner_name: str = Field(default="", min_length=1, max_length=200)
+    capacity: int = Field(default=1, ge=1, le=200)
 
 
 class PassengerCount(BaseModel):
@@ -417,10 +420,10 @@ def create_app(
 
     @app.get("/me")
     def me(request: Request) -> dict:
-        """``GET /me`` : 로그인한 계정과 역할(``admin`` 관리자 / ``operator`` 대여업체)을 돌려줍니다."""
+        """``GET /me`` : 로그인한 계정과 역할(``admin`` 관리자 / ``operator`` 대여업체), 위변조 시연을 쓸 수 있는지를 돌려줍니다."""
         role = request.state.role
         account = app.state.basic_auth if role == "admin" else app.state.operator_auth
-        return {"username": account[0], "role": role}
+        return {"username": account[0], "role": role, "demo": demo and role == "admin"}
 
     @app.get("/yachts")
     def list_yachts_endpoint() -> list[dict]:
@@ -729,9 +732,9 @@ def create_app(
             return {"ok": True}
 
         @app.put("/demo/records/{record_id}")
-        def demo_change(record_id: str, payload: DemoNumber) -> dict:
-            """``PUT /demo/records/{id}`` : 시연. 체인은 그대로 두고 DB 의 출항 인원이나 등록 정원만 바꿉니다."""
-            return demo_result(storage.demo_tamper(data_dir, record_id, payload.number))
+        def demo_change(record_id: str, payload: DemoChange) -> dict:
+            """``PUT /demo/records/{id}`` : 시연. 체인은 그대로 두고 DB 의 출항 인원이나 요트 등록 정보만 바꿉니다."""
+            return demo_result(storage.demo_tamper(data_dir, record_id, payload.model_dump(exclude_unset=True)))
 
         @app.delete("/demo/records/{record_id}")
         def demo_delete(record_id: str) -> dict:

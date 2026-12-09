@@ -195,8 +195,8 @@ class YachtApiTests(unittest.TestCase):
 
     def test_me_returns_logged_in_username_and_role(self):
         """``/me`` 는 로그인한 아이디와 역할을 돌려줍니다."""
-        self.assertEqual(self.client.get("/me").json(), {"username": "test", "role": "admin"})
-        self.assertEqual(self.client.get("/me", auth=("crew", "crew-password")).json(), {"username": "crew", "role": "operator"})
+        self.assertEqual(self.client.get("/me").json(), {"username": "test", "role": "admin", "demo": False})
+        self.assertEqual(self.client.get("/me", auth=("crew", "crew-password")).json(), {"username": "crew", "role": "operator", "demo": False})
 
     def test_operator_can_inspect_departures_but_not_manage_yachts(self):
         """대여업체 계정은 현장 앱과 출항 점검만, 요트 등록·서류 업로드는 403 입니다."""
@@ -608,10 +608,11 @@ class YachtApiTests(unittest.TestCase):
         url = f"/demo/records/{self.depart(yacht_id).json()['id']}"
         demo = self.demo_client()
         for method, path in (("PUT", url), ("DELETE", url), ("POST", f"{url}/restore")):
-            self.assertEqual(self.client.request(method, path, json={"number": 3}).status_code, 404)
-            self.assertEqual(demo.request(method, path, json={"number": 3}, auth=("crew", "crew-password")).status_code, 403)
-            self.assertEqual(demo.request(method, path, json={"number": 3}, auth=("x", "y")).status_code, 401)
+            self.assertEqual(self.client.request(method, path, json={"passenger_count": 3}).status_code, 404)
+            self.assertEqual(demo.request(method, path, json={"passenger_count": 3}, auth=("crew", "crew-password")).status_code, 403)
+            self.assertEqual(demo.request(method, path, json={"passenger_count": 3}, auth=("x", "y")).status_code, 401)
         self.assertNotIn("demo", self.client.get(f"/yachts/{yacht_id}").json())
+        self.assertEqual([demo.get("/me", auth=a).json()["demo"] for a in (demo.auth, ("crew", "crew-password"))], [True, False])
         self.assertNotIn("service_wallet", self.client.get(f"/yachts/{yacht_id}", auth=("crew", "crew-password")).json())
 
     def test_tamper_demo_changes_the_real_db_and_restores_it(self):
@@ -620,13 +621,14 @@ class YachtApiTests(unittest.TestCase):
             yacht = self.register_yacht().json()
         dep = self.client.post(f"/yachts/{yacht['id']}/departures", json={"passenger_count": 5, "crew_count": 2, "checks": CHECKS}).json()
         demo, url = self.demo_client(), f"/demo/records/{dep['id']}"
-        self.assertEqual(demo.put(url, json={"number": 3}).status_code, 409)  # 체인에 없는 기록
+        self.assertEqual(demo.put(url, json={"passenger_count": 3}).status_code, 409)  # 체인에 없는 기록
         with patch("app.main.record_hash", return_value="SigDep"):
             dep = self.client.post(f"/departures/{dep['id']}/chain").json()
         for number in (5, 1):  # 지금과 같은 값, 선원보다 적은 값
-            self.assertEqual(demo.put(url, json={"number": number}).status_code, 409)
-        self.assertEqual(demo.put(url, json={"number": 3}).status_code, 200)
-        self.assertEqual(demo.delete(url).status_code, 409)  # 원래 값을 덮어쓰지 않게, 되돌린 뒤에만
+            self.assertEqual(demo.put(url, json={"passenger_count": number}).status_code, 409)
+        self.assertEqual(demo.put(url, json={"passenger_count": 3}).status_code, 200)
+        self.assertEqual(demo.put(url, json={"passenger_count": 4}).status_code, 200)  # 여러 번 바꿔도
+        self.assertEqual(demo.put(url, json={"passenger_count": 3}).status_code, 200)  # 처음 값으로 되돌아가야 함
         changed = self.client.get(f"/public/departures/{dep['id']}").json()["canonical_json"]
         self.assertEqual(changed, dep["canonical_json"].replace('"passenger_count":5', '"passenger_count":3'))
         self.assertEqual(demo.get(f"/yachts/{yacht['id']}").json()["demo"], [{"record_id": dep["id"], "deleted": False, "created_at": None}])
@@ -640,11 +642,35 @@ class YachtApiTests(unittest.TestCase):
 
         url = f"/demo/records/{yacht['id']}"
         self.assertEqual(demo.delete(url).status_code, 409)  # 요트는 지우지 않음
-        self.assertEqual(demo.put(url, json={"number": 12}).status_code, 200)
-        history = demo.get(f"/yachts/{yacht['id']}").json()
-        self.assertEqual((json.loads(history["registration_json"])["capacity"], history["capacity"]), (12, 10))
+        def state():
+            return demo.get(f"/yachts/{yacht['id']}").json()
+        before = state()
+        for body in ({"name": ""}, {"capacity": 0}, {"capacity": 201}):
+            self.assertEqual(demo.put(url, json=body).status_code, 422)
+        for body in ({}, {"capacity": 10}, {"passenger_count": 3}):
+            self.assertEqual(demo.put(url, json=body).status_code, 409)
+        self.assertEqual(state(), before)
+        self.assertEqual(demo.put(url, json={"name": "Fake", "owner_name": "B", "capacity": 12}).status_code, 200)
+        history = state()
+        original = json.loads(history["registration_json"])
+        self.assertEqual((original["name"], original["owner_name"], original["capacity"]), ("Fake", "B", 12))
+        self.assertEqual((history["name"], history["owner_name"], history["capacity"]), ("Fake", "B", 12))
         demo.post(f"{url}/restore")
-        self.assertEqual(demo.get(f"/yachts/{yacht['id']}").json()["registration_json"], yacht["registration_json"])
+        self.assertEqual(state(), before)
+        # 손으로 원래 값을 다시 넣어도 되돌린 것과 같음
+        demo.put(url, json={"capacity": 12})
+        demo.put(url, json={"capacity": 10})
+        self.assertEqual(state(), before)
+
+        # 정원을 정식으로 바꾼 뒤에는 등록 원본이 아니라 마지막 정원 기록이 바뀌고, 시연 중에 새로 저장한 정원은 지킴
+        self.client.patch(f"/yachts/{yacht['id']}", json={"capacity": 8})
+        demo.put(url, json={"capacity": 20})
+        self.assertEqual([c["capacity"] for c in state()["capacity_changes"]], [10, 20])
+        self.assertEqual(state()["registration_json"], yacht["registration_json"])
+        self.client.patch(f"/yachts/{yacht['id']}", json={"capacity": 9})
+        self.assertEqual(demo.put(url, json={"capacity": 30}).status_code, 409)
+        self.assertEqual(demo.post(f"{url}/restore").status_code, 200)
+        self.assertEqual(([c["capacity"] for c in state()["capacity_changes"]], state()["capacity"]), ([10, 8, 9], 9))
 
     def test_tamper_demo_deletes_and_restores_everything(self):
         yacht_id = self.register_yacht().json()["id"]
@@ -655,6 +681,7 @@ class YachtApiTests(unittest.TestCase):
         public = f"/public/departures/{dep['id']}"
         before = self.client.get(public).json(), storage.find_departure(self.data_dir, dep["id"])
         demo, url = self.demo_client(), f"/demo/records/{dep['id']}"
+        self.assertEqual(demo.put(url, json={"passenger_count": 7}).status_code, 200)  # 바꾼 뒤 지워도 처음 값으로
         self.assertEqual(demo.delete(url).status_code, 200)
         self.assertEqual(self.client.get(public).status_code, 404)
         self.assertEqual(demo.get(f"/yachts/{yacht_id}").json()["passenger_counts"], [])
