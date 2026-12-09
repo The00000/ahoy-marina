@@ -19,7 +19,7 @@
   --shadow-sheet: 1px 2px 0 color-mix(in oklab, var(--color-ink) 7%, transparent), 10px 18px 36px -14px color-mix(in oklab, var(--color-ink) 32%, transparent);
   --tracking-display: -0.022em; --display-weight: 400;
 }
-/* Ahoy Marina: 한글 서체(Studio 의 라틴 서체 뒤에 붙여 글리프 단위로 넘어감)와 앱 토큰 */
+/* Ahoy Marina: 한글 서체(라틴 서체 뒤에 붙여 글리프 단위로 넘어감)와 앱 토큰 */
 :root {
   --font-display: "Hedvig Letters Serif", "Noto Serif KR", ui-serif, Georgia, serif;
   --font-body: "Geist", "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", ui-sans-serif, system-ui, sans-serif;

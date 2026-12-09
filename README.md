@@ -20,17 +20,13 @@ DB 기록을 고치거나 지우면 체인 기록과 맞지 않아 드러납니�
 docker compose up -d
 ```
 
-<http://localhost:8000>에서 열립니다. 외부에는 직접 열리지 않습니다(127.0.0.1).
+<http://localhost:8000>에서 열립니다. 비밀 파일 폴더와 데이터 폴더의 위치는 `docker-compose.yml`에서 정합니다.
 
-`/home/to/ahoy-secrets/`에 아래 파일이 필요합니다. 컨테이너에는 읽기 전용으로 연결되며, 커밋하거나 출력하지 않습니다.
-
-| 파일 | 내용 |
+| 비밀 파일 | 내용 |
 |---|---|
-| `basic-auth.txt` (필수) | 관리자 계정. 한 줄에 `아이디:비밀번호` 하나, 모든 줄이 같은 권한 |
+| `basic-auth.txt` (필수) | 관리자 계정. 한 줄에 `아이디:비밀번호` 하나 |
 | `operator-auth.txt` (선택) | 대여업체 계정. 업체 화면만 사용 |
 | `solana-devnet.json` | devnet 지갑. [chain/README.md](chain/README.md) 참고 |
-
-데이터는 `/home/to/ahoy-data/`의 `app.db`(DB)와 `uploads/`(서류)에 저장됩니다. 업데이트 전에는 이 폴더를 백업하세요. 새 테이블과 열은 시작할 때 자동으로 추가됩니다.
 
 ## 위변조 시연
 

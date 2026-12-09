@@ -1,9 +1,4 @@
-/* Hallmark · shape: app screen · genre: editorial · theme: Studio (by request) · redesign: full
- * nav: proof masthead (field), ink band (admin) · signature: the departure proof sheet, crop-marked, its SHA-256 set as a serial
- * states: field loading, empty, error, results and verification; admin loading, empty, error and results
- * axes: light/roman-serif/warm · posture: restrained · contrast: pass · v2.0.0 */
-/* Hallmark · pre-emit critique: P4 H4 E4 S5 R4 V4 · weakest: H, the list screen has no single action, so orange stays off it and marks saving and verification */
-/* Hallmark · answered: CJK, Hangul falls back glyph by glyph to IBM Plex Sans KR and Noto Serif KR, heads at 600 for Hangul only · unslop pass by @heydamir (CC BY 4.0) */
+/* Ahoy Marina 화면 스타일. 출항 기록을 인쇄 교정지처럼 보여 준다. 한글은 IBM Plex Sans KR, Noto Serif KR 로 넘어간다. */
 @import url("./tokens.css");
 @import url("./base.css");
 

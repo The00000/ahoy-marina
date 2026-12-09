@@ -18,8 +18,8 @@
  │                             │               │ create_yacht_token()       │
  │                 SQLite + 파일│               │ record_hash()              │
  │                             ▼               ▼                            │
- │        /data (= /home/to/ahoy-data)    chain/  ──── 지갑 키 읽기 ──▶ /secrets │
- │          app.db, uploads/                   │        (= /home/to/ahoy-secrets, 읽기 전용)
+ │        /data (호스트 데이터 폴더)      chain/  ──── 지갑 키 읽기 ──▶ /secrets │
+ │          app.db, uploads/                   │        (호스트 비밀 파일 폴더, 읽기 전용)
  └─────────────────────────────────────────────┼────────────────────────────┘
                                                │ JSON-RPC (HTTPS)
                                                ▼

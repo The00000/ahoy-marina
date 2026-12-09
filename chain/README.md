@@ -18,7 +18,7 @@ Solana와 주고받는 코드는 모두 여기에 있습니다. `app/`은 `creat
 
 ```bash
 # 1. 지갑 만들기 (공개키만 출력)
-docker compose run --rm -v /home/to/ahoy-secrets:/out ahoy-marina python -m chain.keygen /out/solana-devnet.json
+docker compose run --rm -v <비밀 파일 폴더>:/out ahoy-marina python -m chain.keygen /out/solana-devnet.json
 # 2. 출력된 주소에 https://faucet.solana.com (Devnet)에서 SOL을 받고 실행
 docker compose up -d
 # 3. 전체 점검 (단계마다 PASS/FAIL)

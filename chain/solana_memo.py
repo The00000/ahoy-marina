@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 DEVNET_RPC_URL = "https://api.devnet.solana.com"
 # Solana 공용 Memo 프로그램의 주소 (모든 네트워크에서 같음)
 MEMO_PROGRAM_ID = Pubkey.from_string("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr")
-# 서비스 지갑 파일. 서버의 /home/to/ahoy-secrets 가 컨테이너의 /secrets 로 연결됨
+# 서비스 지갑 파일. 호스트 폴더는 docker-compose.yml 에서 /secrets 로 연결
 DEFAULT_KEYPAIR_PATH = Path("/secrets/solana-devnet.json")
 # Memo 글자의 머리말. 나중에 형식을 바꾸면 v2 로 올려 구분
 MEMO_PREFIX = "ahoy:v1"

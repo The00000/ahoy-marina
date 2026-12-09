@@ -67,7 +67,7 @@ def admin_only(method: str, path: str) -> bool:
 
 # 업로드 파일 최대 크기: 10 MiB
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
-# 데이터 폴더(DB + 업로드 파일). 서버에서는 /home/to/ahoy-data 가 컨테이너의 /data 로 연결됨
+# 데이터 폴더(DB + 업로드 파일). 호스트 폴더는 docker-compose.yml 에서 /data 로 연결
 DEFAULT_DATA_DIR = Path(os.environ.get("AHOY_DATA_DIR", "/data"))
 # 로그인 아이디:비밀번호 파일. /secrets 는 읽기 전용으로 연결된 비밀값 폴더
 DEFAULT_AUTH_FILE = Path(os.environ.get("AHOY_BASIC_AUTH_FILE", "/secrets/basic-auth.txt"))

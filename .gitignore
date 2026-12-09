@@ -233,3 +233,7 @@ __marimo__/
 solana-*.json
 *keypair*.json
 id.json
+
+# Local agent tooling
+.agents/
+skills-lock.json

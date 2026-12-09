@@ -33,8 +33,8 @@ Ahoy Marina는 FastAPI 서버, SQLite 데이터베이스, 서버의 업로드 �
 | 컨테이너 데이터 디렉터리 | `AHOY_DATA_DIR`, 기본값 `/data` |
 | DB 파일 | `<데이터 디렉터리>/app.db` |
 | 서류 원본 | `<데이터 디렉터리>/uploads/<서류 ID>.upload` |
-| Compose 마운트 | 호스트 `/home/to/ahoy-data`를 컨테이너 `/data`로 연결 |
-| 로그인·지갑 파일 | 호스트 `/home/to/ahoy-secrets`를 컨테이너 `/secrets`에 읽기 전용으로 연결 |
+| Compose 마운트 | 호스트 데이터 폴더를 컨테이너 `/data`로 연결 |
+| 로그인·지갑 파일 | 호스트 비밀 파일 폴더를 컨테이너 `/secrets`에 읽기 전용으로 연결 |
 | 관리자 계정 | `AHOY_BASIC_AUTH_FILE`, 기본값 `/secrets/basic-auth.txt` |
 | 대여업체 계정 | `AHOY_OPERATOR_AUTH_FILE`, 기본값 `/secrets/operator-auth.txt`. 파일이 없으면 해당 계정 없음 |
 | Solana 지갑 키 | `AHOY_SOLANA_KEYPAIR`, 기본값 `/secrets/solana-devnet.json` |
